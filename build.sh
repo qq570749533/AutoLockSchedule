@@ -19,5 +19,5 @@ codesign -f -s - build/root/Library/MobileSubstrate/DynamicLibraries/AutoLockSch
 codesign -f -s - build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/AutoLockSchedule
 chmod 755 build/root/usr/local/bin/autolocktool
 find build/root -type d -exec chmod 755 {} +
-bash scripts/pack-deb.sh build/root control com.autolockschedule_1.0.0_iphoneos-arm64e.deb
+bash scripts/pack-deb.sh build/root control com.autolockschedule_1.0.2_iphoneos-arm64e.deb
 ls -lh *.deb

@@ -30,7 +30,9 @@
 			<key>PostNotification</key>
 			<string>com.autolockschedule/prefsChanged</string>
 			<key>cell</key>
-			<string>PSListItemsCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>default</key>
 			<integer>7</integer>
 			<key>defaults</key>
@@ -98,7 +100,9 @@
 			<key>PostNotification</key>
 			<string>com.autolockschedule/prefsChanged</string>
 			<key>cell</key>
-			<string>PSListItemsCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>default</key>
 			<integer>0</integer>
 			<key>defaults</key>
@@ -126,7 +130,9 @@
 			<key>PostNotification</key>
 			<string>com.autolockschedule/prefsChanged</string>
 			<key>cell</key>
-			<string>PSListItemsCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>default</key>
 			<integer>2147483647</integer>
 			<key>defaults</key>
@@ -166,7 +172,9 @@
 			<key>PostNotification</key>
 			<string>com.autolockschedule/prefsChanged</string>
 			<key>cell</key>
-			<string>PSListItemsCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>default</key>
 			<integer>23</integer>
 			<key>defaults</key>
@@ -234,7 +242,9 @@
 			<key>PostNotification</key>
 			<string>com.autolockschedule/prefsChanged</string>
 			<key>cell</key>
-			<string>PSListItemsCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>default</key>
 			<integer>0</integer>
 			<key>defaults</key>
@@ -262,7 +272,9 @@
 			<key>PostNotification</key>
 			<string>com.autolockschedule/prefsChanged</string>
 			<key>cell</key>
-			<string>PSListItemsCell</string>
+			<string>PSLinkListCell</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
 			<key>default</key>
 			<integer>300</integer>
 			<key>defaults</key>
