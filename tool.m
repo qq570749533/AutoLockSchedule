@@ -11,7 +11,7 @@ int main(int argc, char **argv) {
         if (!cls) return 1;
         id conn = [cls performSelector:@selector(sharedConnection)];
         NSString *setting = @"maxInactivity";
-        NSString **sym = dlsym(h, "MCFeatureAutoLockTime");
+        NSString * __unsafe_unretained *sym = (NSString * __unsafe_unretained *)dlsym(h, "MCFeatureAutoLockTime");
         if (sym && *sym) setting = *sym;
         id cur = [conn performSelector:@selector(effectiveValueForSetting:) withObject:setting];
         if (cur && [cur longLongValue] == seconds) return 0;
