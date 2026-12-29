@@ -50,7 +50,7 @@ static void Check(void) {
     BOOL isDay;
     if (dayStart <= nightStart) isDay = (now >= dayStart && now < nightStart);
     else isDay = (now >= dayStart || now < nightStart);
-    long long target = isDay ? PrefInt(@"dayTimeout", 2147483647LL) : PrefInt(@"nightTimeout", 30);
+    long long target = isDay ? PrefInt(@"dayTimeout", 2147483647LL) : PrefInt(@"nightTimeout", 300);
     Apply(target);
 }
 
