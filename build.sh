@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+SDK="$1"
+ARCH=arm64e
+CFLAGS="-arch $ARCH -isysroot $SDK -miphoneos-version-min=15.0 -O2 -fobjc-arc"
+rm -rf build
+mkdir -p build/root/Library/MobileSubstrate/DynamicLibraries \
+  build/root/Library/PreferenceBundles/AutoLockSchedule.bundle \
+  build/root/Library/PreferenceLoader/Preferences \
+  build/root/usr/local/bin
+clang $CFLAGS -dynamiclib Tweak.m -framework Foundation -o build/root/Library/MobileSubstrate/DynamicLibraries/AutoLockSchedule.dylib
+cp AutoLockSchedule.plist build/root/Library/MobileSubstrate/DynamicLibraries/
+clang $CFLAGS tool.m -framework Foundation -o build/root/usr/local/bin/autolocktool
+codesign -f -s - --entitlements tool.entitlements build/root/usr/local/bin/autolocktool
+clang $CFLAGS -dynamiclib prefs/ALSRootListController.m -framework Foundation -framework UIKit -F"$SDK/System/Library/PrivateFrameworks" -framework Preferences -o build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/AutoLockSchedule
+cp prefs/Info.plist prefs/Root.plist build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/
+cp prefs/entry.plist build/root/Library/PreferenceLoader/Preferences/AutoLockSchedule.plist
+codesign -f -s - build/root/Library/MobileSubstrate/DynamicLibraries/AutoLockSchedule.dylib
+codesign -f -s - build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/AutoLockSchedule
+chmod 755 build/root/usr/local/bin/autolocktool
+find build/root -type d -exec chmod 755 {} +
+bash scripts/pack-deb.sh build/root control com.autolockschedule_1.0.0_iphoneos-arm64e.deb
+ls -lh *.deb
