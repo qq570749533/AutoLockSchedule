@@ -1,0 +1,27 @@
+name: Build AutoLockSchedule
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get iPhoneOS SDK
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks sdks
+          cd sdks && git sparse-checkout set iPhoneOS16.5.sdk
+      - name: Build deb
+        run: bash build.sh "$PWD/sdks/iPhoneOS16.5.sdk"
+      - name: Verify deb
+        run: |
+          ls -lh *.deb
+          file build/root/Library/MobileSubstrate/DynamicLibraries/AutoLockSchedule.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AutoLockSchedule-deb
+          path: com.autolockschedule_*.deb
