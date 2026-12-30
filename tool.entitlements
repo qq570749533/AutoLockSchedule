@@ -9,6 +9,10 @@
 	<key>com.apple.managedconfiguration.profiled-access</key>
 	<true/>
 	<key>com.apple.managedconfiguration.profiled.set</key>
+	<array>
+		<string>UserSettings</string>
+	</array>
+	<key>com.apple.managedconfiguration.feature-setting.maxInactivity</key>
 	<true/>
 </dict>
 </plist>
