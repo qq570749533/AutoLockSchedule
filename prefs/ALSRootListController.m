@@ -28,19 +28,49 @@ static NSString *const kALSDomain = @"com.autolockschedule";
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath;
 @end
 
-/// 合并行 cell：左侧标签，右侧灰字显示「9:01 · 5分钟」+ 箭头。
-@interface ALSTimeCell : PSTableCell
+/// 合并行 cell：左侧标签，右侧灰字「14:03 · 永不」+ 箭头。
+/// 右侧拆成时间 / 圆点 / 自动锁定三段固定列宽（不再整串右对齐），
+/// 否则「永不」比「5分钟」窄，会把圆点和时间顶偏、两行对不齐。
+@interface ALSTimeCell : PSTableCell {
+    UILabel *_alsTimeLabel;
+    UILabel *_alsDotLabel;
+    UILabel *_alsTimeoutLabel;
+}
 @end
 
 @implementation ALSTimeCell
 
+- (UILabel *)als_makeDetailLabel {
+    UILabel *label = [[UILabel alloc] init];
+    label.backgroundColor = [UIColor clearColor];
+    label.opaque = NO;
+    label.textColor = self.detailTextLabel.textColor ?: [UIColor secondaryLabelColor];
+    [self.contentView addSubview:label];
+    return label;
+}
+
 - (instancetype)initWithStyle:(UITableViewCellStyle)style
               reuseIdentifier:(NSString *)reuseIdentifier
                     specifier:(PSSpecifier *)specifier {
-    // 强制 Value1 样式，保证右侧有 detailTextLabel 显示合并值。
-    return [super initWithStyle:UITableViewCellStyleValue1
+    self = [super initWithStyle:UITableViewCellStyleValue1
                 reuseIdentifier:reuseIdentifier
                       specifier:specifier];
+    if (self) {
+        CGFloat size = self.detailTextLabel.font.pointSize ?: 17.0;
+        _alsTimeLabel = [self als_makeDetailLabel];
+        _alsTimeLabel.font = [UIFont monospacedDigitSystemFontOfSize:size
+                                                              weight:UIFontWeightRegular];
+        _alsTimeLabel.textAlignment = NSTextAlignmentRight;
+        _alsDotLabel = [self als_makeDetailLabel];
+        _alsDotLabel.font = [UIFont systemFontOfSize:size];
+        _alsDotLabel.textAlignment = NSTextAlignmentCenter;
+        _alsDotLabel.text = @"·";
+        _alsTimeoutLabel = [self als_makeDetailLabel];
+        _alsTimeoutLabel.font = [UIFont systemFontOfSize:size];
+        _alsTimeoutLabel.textAlignment = NSTextAlignmentRight;
+        self.detailTextLabel.hidden = YES;
+    }
+    return self;
 }
 
 - (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
@@ -49,9 +79,43 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     if ([label isKindOfClass:[NSString class]]) {
         self.textLabel.text = label;
     }
-    id value = [specifier propertyForKey:@"value"];
-    self.detailTextLabel.text = [value isKindOfClass:[NSString class]] ? value : @"";
+    id time = [specifier propertyForKey:@"alsTime"];
+    id timeout = [specifier propertyForKey:@"alsTimeout"];
+    if (![time isKindOfClass:[NSString class]] || ![timeout isKindOfClass:[NSString class]]) {
+        // 兜底：从整串 value 按「 · 」拆开。
+        id value = [specifier propertyForKey:@"value"];
+        NSArray *parts = [value isKindOfClass:[NSString class]]
+            ? [value componentsSeparatedByString:@" · "] : @[];
+        time = parts.count > 0 ? parts[0] : @"";
+        timeout = parts.count > 1 ? parts[1] : @"";
+    }
+    _alsTimeLabel.text = time;
+    _alsTimeoutLabel.text = timeout;
+    self.detailTextLabel.text = @"";
+    self.detailTextLabel.hidden = YES;
     self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    [self setNeedsLayout];
+}
+
+- (CGFloat)als_widthForText:(NSString *)text font:(UIFont *)font {
+    return ceil([text sizeWithAttributes:@{NSFontAttributeName: font}].width);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.detailTextLabel.hidden = YES;
+    CGRect bounds = self.contentView.bounds;
+    // 三段列宽固定：时间按「23:59」、自动锁定按最宽的「5分钟」预留，
+    // 两行的时间、圆点、自动锁定右边缘因此严格对齐。
+    CGFloat timeoutWidth = [self als_widthForText:@"5分钟" font:_alsTimeoutLabel.font];
+    CGFloat dotWidth = 20.0;
+    CGFloat timeWidth = [self als_widthForText:@"23:59" font:_alsTimeLabel.font];
+    CGFloat x = CGRectGetMaxX(bounds);
+    _alsTimeoutLabel.frame = CGRectMake(x - timeoutWidth, 0, timeoutWidth, bounds.size.height);
+    x -= timeoutWidth;
+    _alsDotLabel.frame = CGRectMake(x - dotWidth, 0, dotWidth, bounds.size.height);
+    x -= dotWidth;
+    _alsTimeLabel.frame = CGRectMake(x - timeWidth, 0, timeWidth, bounds.size.height);
 }
 
 @end
@@ -129,16 +193,33 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     return [prefix isEqualToString:@"night"];
 }
 
-- (NSString *)als_displayForPrefix:(NSString *)prefix {
+- (NSString *)als_timeForPrefix:(NSString *)prefix {
     BOOL night = [self als_isNightPrefix:prefix];
     long long hour = [self als_intForKey:[prefix stringByAppendingString:@"Hour"]
                                  default:(night ? 23 : 7)];
     long long minute = [self als_intForKey:[prefix stringByAppendingString:@"Minute"] default:0];
+    // 小时补零（07:00 与 23:00 冒号对齐），配合等宽数字两行时间严格对齐。
+    return [NSString stringWithFormat:@"%02lld:%02lld", hour, minute];
+}
+
+- (NSString *)als_timeoutTitleForPrefix:(NSString *)prefix {
+    BOOL night = [self als_isNightPrefix:prefix];
     long long timeout = [self als_intForKey:[prefix stringByAppendingString:@"Timeout"]
                                     default:(night ? 300 : 2147483647)];
     NSUInteger idx = [[self als_timeoutValues] indexOfObject:@(timeout)];
-    NSString *timeoutTitle = (idx != NSNotFound) ? [self als_timeoutTitles][idx] : @"永不";
-    return [NSString stringWithFormat:@"%lld:%02lld · %@", hour, minute, timeoutTitle];
+    return (idx != NSNotFound) ? [self als_timeoutTitles][idx] : @"永不";
+}
+
+- (NSString *)als_displayForPrefix:(NSString *)prefix {
+    return [NSString stringWithFormat:@"%@ · %@",
+            [self als_timeForPrefix:prefix], [self als_timeoutTitleForPrefix:prefix]];
+}
+
+/// 把一行的整串值与分段值（时间 / 自动锁定）一起写入 specifier，供 cell 固定列宽排版。
+- (void)als_updateSpecifier:(PSSpecifier *)spec prefix:(NSString *)prefix {
+    [spec setProperty:[self als_displayForPrefix:prefix] forKey:@"value"];
+    [spec setProperty:[self als_timeForPrefix:prefix] forKey:@"alsTime"];
+    [spec setProperty:[self als_timeoutTitleForPrefix:prefix] forKey:@"alsTimeout"];
 }
 
 /// 把两个合并行的右侧显示刷新为当前偏好值。
@@ -148,7 +229,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
         if ([[spec propertyForKey:@"alsPicker"] isEqualToString:@"timeTimeout"]) {
             NSString *prefix = [spec propertyForKey:@"alsPrefix"];
             if ([prefix isKindOfClass:[NSString class]]) {
-                [spec setProperty:[self als_displayForPrefix:prefix] forKey:@"value"];
+                [self als_updateSpecifier:spec prefix:prefix];
             }
         }
     }
@@ -226,7 +307,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
         } else {
             return;
         }
-        [spec setProperty:[strongSelf als_displayForPrefix:prefix] forKey:@"value"];
+        [strongSelf als_updateSpecifier:spec prefix:prefix];
         [strongSelf reloadSpecifier:spec animated:YES];
     }];
 }
