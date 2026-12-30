@@ -19,6 +19,7 @@ static NSString *gSetting = nil;
 static NSNumber *gVal = nil;
 
 static void Check(void);
+static long long CurrentTarget(void);
 
 static id Pref(NSString *key) {
     CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)kDomain);
@@ -96,6 +97,13 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
                                dispatch_get_main_queue(), ^{ Check(); });
             }
         }
+        // 应用期间时段目标已变化（短时段连续切换）时立即补查，
+        // 否则要等下一次定时检查，1 分钟的时段会被整个错过。
+        long long nowTarget = CurrentTarget();
+        if (nowTarget >= 0 && nowTarget != seconds) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC),
+                           dispatch_get_main_queue(), ^{ Check(); });
+        }
     });
 }
 
@@ -151,9 +159,9 @@ static long long ValidTimeout(long long v) {
     switch (v) { case 30: case 60: case 120: case 180: case 240: case 300: return v; default: return kNever; }
 }
 
-static void Check(void) {
+static long long CurrentTarget(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kDomain);
-    if (!PrefBool(@"enabled", YES)) { gLastApplied = -2; return; }
+    if (!PrefBool(@"enabled", YES)) return -1;
     long long dayStart = Clamp(PrefInt(@"dayHour", 7), 0, 23) * 60 + Clamp(PrefInt(@"dayMinute", 0), 0, 59);
     long long nightStart = Clamp(PrefInt(@"nightHour", 23), 0, 23) * 60 + Clamp(PrefInt(@"nightMinute", 0), 0, 59);
     static NSCalendar *cal = nil;
@@ -163,7 +171,12 @@ static void Check(void) {
     BOOL isDay;
     if (dayStart <= nightStart) isDay = (now >= dayStart && now < nightStart);
     else isDay = (now >= dayStart || now < nightStart);
-    long long target = ValidTimeout(isDay ? PrefInt(@"dayTimeout", kNever) : PrefInt(@"nightTimeout", 300));
+    return ValidTimeout(isDay ? PrefInt(@"dayTimeout", kNever) : PrefInt(@"nightTimeout", 300));
+}
+
+static void Check(void) {
+    long long target = CurrentTarget();
+    if (target < 0) { gLastApplied = -2; return; }
     Apply(target);
 }
 
@@ -171,7 +184,7 @@ static void PrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, cons
     // 滚轮滑动每 tick 都发通知，合并防抖：只应用最终值，避免重复写 MC。
     static long long seq = 0;
     long long my = ++seq;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (my != seq) return;
         gLastApplied = -2;
@@ -185,9 +198,11 @@ __attribute__((constructor)) static void Init(void) {
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
             CFSTR("com.autolockschedule/prefsChanged"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSTimer *t = [NSTimer timerWithTimeInterval:30.0 repeats:YES
+            // 5 秒检查一次且不设 tolerance：30 秒+tolerance 5 秒时到点
+            // 最迟 35 秒才切换，1 分钟的短时段会被错过（1.0.13 失效反馈）。
+            // Check 只读偏好算目标，目标没变时 Apply 直接跳过，开销可忽略。
+            NSTimer *t = [NSTimer timerWithTimeInterval:5.0 repeats:YES
                                                   block:^(NSTimer *timer) { Check(); }];
-            t.tolerance = 5.0;
             [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                            dispatch_get_main_queue(), ^{ Check(); });
