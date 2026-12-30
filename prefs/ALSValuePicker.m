@@ -23,6 +23,8 @@ static const NSInteger kALSLoopRepeat = 20;
 @property (nonatomic, strong) UIView *dim;
 @property (nonatomic, strong) UIView *card;
 @property (nonatomic, strong) NSMutableArray<UIScrollView *> *columns;
+@property (nonatomic, strong) NSMutableArray<NSArray<UILabel *> *> *columnLabels;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *lastStyledCenters;
 @end
 
 @implementation ALSValuePicker
@@ -176,8 +178,21 @@ static const NSInteger kALSLoopRepeat = 20;
     hairline.backgroundColor = [UIColor colorWithWhite:0.85 alpha:1];
     [card addSubview:hairline];
 
-    // 每列一个自绘滚轮：白底、黑字 label 在最上层。
+    // 选中行整行浅灰圆角底（图二样式），压在卡片白底上、滚轮文字之下。
+    CGFloat pad0 = (kALSWheelHeight - kALSRowHeight) / 2.0;
+    UIView *selectionPill = [[UIView alloc] initWithFrame:CGRectMake(8, 48 + pad0 - 2,
+                                                                       cardWidth - 16, kALSRowHeight + 4)];
+    selectionPill.backgroundColor = [UIColor colorWithWhite:0.93 alpha:1];
+    selectionPill.layer.cornerRadius = 10;
+    selectionPill.layer.masksToBounds = YES;
+    selectionPill.userInteractionEnabled = NO;
+    [card addSubview:selectionPill];
+
+    // 每列一个自绘滚轮：列与 label 透明，底色只来自卡片纯白 + 选中行浅灰，
+    // 文字在最上层。选中行黑粗，非选中浅灰半透明、越远越淡并纵向压扁渐隐。
     self.columns = [NSMutableArray array];
+    self.columnLabels = [NSMutableArray array];
+    self.lastStyledCenters = [NSMutableArray array];
     CGFloat ratios3[3] = {0.28, 0.28, 0.44};
     CGFloat x = 8.0;
     CGFloat available = cardWidth - 16.0;
@@ -187,8 +202,8 @@ static const NSInteger kALSLoopRepeat = 20;
             ? available * ratios3[i]
             : available / MAX(1, (NSInteger)self.components.count);
         UIScrollView *col = [[UIScrollView alloc] initWithFrame:CGRectMake(x, 48, w, kALSWheelHeight)];
-        col.backgroundColor = [UIColor whiteColor];
-        col.opaque = YES;
+        col.backgroundColor = [UIColor clearColor];
+        col.opaque = NO;
         col.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
         col.showsVerticalScrollIndicator = NO;
         col.showsHorizontalScrollIndicator = NO;
@@ -197,21 +212,27 @@ static const NSInteger kALSLoopRepeat = 20;
         col.tag = (NSInteger)i;
         NSInteger total = [self totalRowsInComponent:(NSInteger)i];
         col.contentSize = CGSizeMake(w, total * kALSRowHeight + pad * 2);
+        NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:(NSUInteger)total];
         for (NSInteger r = 0; r < total; r++) {
             UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, pad + r * kALSRowHeight, w, kALSRowHeight)];
             label.text = self.components[i][[self actualRowForDisplayRow:r inComponent:(NSInteger)i]];
             label.font = [UIFont systemFontOfSize:21];
             label.textAlignment = NSTextAlignmentCenter;
-            label.textColor = [UIColor blackColor];
-            label.backgroundColor = [UIColor whiteColor];
-            label.opaque = YES;
+            // 默认远离选中行：浅灰半透明；靠近中心时由 als_updateStyles 逐行改。
+            label.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+            label.alpha = 0.12;
+            label.backgroundColor = [UIColor clearColor];
+            label.opaque = NO;
             label.layer.contents = nil;
             label.layer.zPosition = 10;
             label.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
             label.adjustsFontSizeToFitWidth = YES;
             label.minimumScaleFactor = 0.7;
             [col addSubview:label];
+            [labels addObject:label];
         }
+        [self.columnLabels addObject:labels];
+        [self.lastStyledCenters addObject:@(NSIntegerMin / 2)];
         NSInteger display = [self displayRowForActualRow:self.currentRows[i].integerValue
                                              inComponent:(NSInteger)i];
         col.contentOffset = CGPointMake(0, display * kALSRowHeight);
@@ -220,16 +241,8 @@ static const NSInteger kALSLoopRepeat = 20;
         [col addGestureRecognizer:colTap];
         [card addSubview:col];
         [self.columns addObject:col];
+        [self als_updateStylesForColumn:col];
         x += w;
-    }
-
-    // 中间选中行上下两条浅灰线，压在滚轮背景上、文字之下不遮字。
-    CGFloat centerY = 48 + pad;
-    for (NSNumber *dy in @[@0, @(kALSRowHeight)]) {
-        UIView *line = [[UIView alloc] initWithFrame:CGRectMake(8, centerY + dy.doubleValue, cardWidth - 16, 0.5)];
-        line.backgroundColor = [UIColor colorWithWhite:0.8 alpha:1];
-        line.userInteractionEnabled = NO;
-        [card addSubview:line];
     }
 
     [self.host addSubview:card];
@@ -272,6 +285,43 @@ static const NSInteger kALSLoopRepeat = 20;
     if (gPicker == self) {
         gPicker = nil;
     }
+}
+
+#pragma mark - 图二样式：选中黑粗，非选中浅灰半透明渐隐
+
+// 只改中心附近 ±6 行（循环列有上千 label，全量改会卡滑动）；
+// 上一帧改过的行一并重算，滑远后自动回到浅灰半透明默认态。
+- (void)als_updateStylesForColumn:(UIScrollView *)col {
+    NSInteger component = col.tag;
+    if (component < 0 || component >= (NSInteger)self.columnLabels.count) {
+        return;
+    }
+    NSArray<UILabel *> *labels = self.columnLabels[component];
+    CGFloat center = col.contentOffset.y / kALSRowHeight;
+    NSInteger c = (NSInteger)llround(center);
+    NSInteger prev = self.lastStyledCenters[component].integerValue;
+    NSInteger lo = MAX(0, MIN(prev, c) - 6);
+    NSInteger hi = MIN((NSInteger)labels.count - 1, MAX(prev, c) + 6);
+    col.layer.contents = nil;
+    for (NSInteger r = lo; r <= hi; r++) {
+        UILabel *label = labels[r];
+        label.layer.contents = nil;
+        CGFloat d = fabs((CGFloat)r - center);
+        // 选中（d=0）纯黑；离开中心迅速变浅灰，之后只靠 alpha 继续渐隐。
+        label.textColor = [UIColor colorWithWhite:0.45 * MIN(d, 1.0) alpha:1];
+        label.alpha = MAX(0.12, exp(-0.65 * d));
+        label.font = (d < 0.5) ? [UIFont boldSystemFontOfSize:22]
+                               : [UIFont systemFontOfSize:21];
+        // 越远纵向压得越扁（图二的滚轮透视感），选中行略放大。
+        CGFloat sy = MAX(0.3, 1.0 - 0.07 * d - 0.06 * d * d);
+        CGFloat sx = 1.0 + 0.1 * MAX(0.0, 1.0 - d);
+        label.transform = CGAffineTransformMakeScale(sx, sy);
+    }
+    self.lastStyledCenters[component] = @(c);
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    [self als_updateStylesForColumn:scrollView];
 }
 
 #pragma mark - 滚轮吸附与回调
