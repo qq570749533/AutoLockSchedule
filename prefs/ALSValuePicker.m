@@ -25,6 +25,8 @@ static const NSInteger kALSLoopRepeat = 20;
 @property (nonatomic, strong) NSMutableArray<UIScrollView *> *columns;
 @property (nonatomic, strong) NSMutableArray<NSArray<UILabel *> *> *columnLabels;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *lastStyledCenters;
+- (void)als_refreshAllStyles;
+- (void)als_updateStylesForColumn:(UIScrollView *)col;
 @end
 
 @implementation ALSValuePicker
@@ -255,6 +257,21 @@ static const NSInteger kALSLoopRepeat = 20;
     ]];
     [win addSubview:self.host];
 
+    // 首次进入必须在进窗口并完成布局后再刷一次样式：建列时的那次刷样式
+    // 发生在进窗口之前，之后布局/设置页背景主题会把文字颜色和 alpha
+    // 覆盖掉，滚轮整片空白，要滑动一下才恢复（1.0.18 真机现象）。
+    // 这里布局后、下一 runloop、展开动画完成时各重刷一次，确保首次
+    // 打开就显示，且不被主题后手覆盖。
+    [self.host layoutIfNeeded];
+    [self als_refreshAllStyles];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf && gPicker == strongSelf) {
+            [strongSelf als_refreshAllStyles];
+        }
+    });
+
     card.alpha = 0;
     card.transform = CGAffineTransformMakeScale(0.92, 0.92);
     [UIView animateWithDuration:0.22
@@ -265,7 +282,12 @@ static const NSInteger kALSLoopRepeat = 20;
                          card.alpha = 1;
                          card.transform = CGAffineTransformIdentity;
                      }
-                     completion:nil];
+                     completion:^(BOOL finished) {
+                         __strong typeof(weakSelf) strongSelf = weakSelf;
+                         if (strongSelf && gPicker == strongSelf) {
+                             [strongSelf als_refreshAllStyles];
+                         }
+                     }];
 }
 
 - (void)dismissSelf {
@@ -289,6 +311,18 @@ static const NSInteger kALSLoopRepeat = 20;
 
 #pragma mark - 图二样式：选中黑粗，非选中浅灰半透明渐隐
 
+// 全部列按当前偏移重刷一遍样式（首次进入/布局后调用，防样式被覆盖）。
+- (void)als_refreshAllStyles {
+    for (UIScrollView *col in self.columns) {
+        NSInteger component = col.tag;
+        if (component >= 0 && component < (NSInteger)self.lastStyledCenters.count) {
+            NSInteger c = (NSInteger)llround(col.contentOffset.y / kALSRowHeight);
+            self.lastStyledCenters[component] = @(c);
+        }
+        [self als_updateStylesForColumn:col];
+    }
+}
+
 // 只改中心附近 ±6 行（循环列有上千 label，全量改会卡滑动）；
 // 上一帧改过的行一并重算，滑远后自动回到浅灰半透明默认态。
 - (void)als_updateStylesForColumn:(UIScrollView *)col {
@@ -306,6 +340,9 @@ static const NSInteger kALSLoopRepeat = 20;
     for (NSInteger r = lo; r <= hi; r++) {
         UILabel *label = labels[r];
         label.layer.contents = nil;
+        // 清掉 contents 后必须强制重绘，否则已渲染的文字被清掉又不重画，
+        // label 会一直空白到下一次滑动触发重刷。
+        [label setNeedsDisplay];
         CGFloat d = fabs((CGFloat)r - center);
         // 选中（d=0）纯黑；离开中心迅速变浅灰，之后只靠 alpha 继续渐隐。
         label.textColor = [UIColor colorWithWhite:0.45 * MIN(d, 1.0) alpha:1];
