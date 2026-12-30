@@ -1,6 +1,6 @@
 Package: com.autolockschedule
 Name: 定时自动锁定
-Version: 1.0.22
+Version: 1.0.23
 Architecture: iphoneos-arm64e
 Description: 按时段自动切换自动锁定时间，设置页可配
 Maintainer: qq570749533

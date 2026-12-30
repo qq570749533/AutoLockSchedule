@@ -198,9 +198,11 @@ static const NSInteger kALSLoopRepeat = 8;
             rowFont = [UIFont systemFontOfSize:21];
             rowColor = [UIColor colorWithWhite:0.45 alpha:1];
         });
+        NSArray<NSString *> *titles = self.components[i];
+        NSInteger titleCount = (NSInteger)titles.count;
         for (NSInteger r = 0; r < total; r++) {
             UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, pad + r * kALSRowHeight, w, kALSRowHeight)];
-            label.text = self.components[i][[self actualRowForDisplayRow:r inComponent:(NSInteger)i]];
+            label.text = titles[r % titleCount];
             label.font = rowFont;
             label.textAlignment = NSTextAlignmentCenter;
             // 默认远离选中行：浅灰半透明；靠近中心时由 als_updateStyles 逐行改。
@@ -341,10 +343,12 @@ static const NSInteger kALSLoopRepeat = 8;
     }
     static UIFont *normalFont = nil;
     static UIFont *boldFont = nil;
+    static UIColor *grayColor = nil;
     static dispatch_once_t fontOnce;
     dispatch_once(&fontOnce, ^{
         normalFont = [UIFont systemFontOfSize:21];
         boldFont = [UIFont boldSystemFontOfSize:22];
+        grayColor = [UIColor colorWithWhite:0.45 alpha:1];
     });
     for (NSInteger r = lo; r <= hi; r++) {
         UILabel *label = labels[r];
@@ -360,9 +364,15 @@ static const NSInteger kALSLoopRepeat = 8;
         }
         CGFloat d = fabs((CGFloat)r - center);
         // 选中（d=0）纯黑；离开中心迅速变浅灰，之后只靠 alpha 继续渐隐。
-        label.textColor = [UIColor colorWithWhite:0.45 * MIN(d, 1.0) alpha:1];
+        // d>=1 时颜色恒为浅灰，复用缓存色，滑动热路径少分配 UIColor；
+        // 字体只在粗/细切换时赋值，避免每帧触发 label 重新排版。
+        label.textColor = (d >= 1.0) ? grayColor
+                                     : [UIColor colorWithWhite:0.45 * d alpha:1];
         label.alpha = MAX(0.12, exp(-0.65 * d));
-        label.font = (d < 0.5) ? boldFont : normalFont;
+        UIFont *font = (d < 0.5) ? boldFont : normalFont;
+        if (label.font != font) {
+            label.font = font;
+        }
         // 越远纵向压得越扁（图二的滚轮透视感），选中行略放大。
         CGFloat sy = MAX(0.3, 1.0 - 0.07 * d - 0.06 * d * d);
         CGFloat sx = 1.0 + 0.1 * MAX(0.0, 1.0 - d);

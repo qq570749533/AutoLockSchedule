@@ -107,9 +107,17 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     CGRect bounds = self.contentView.bounds;
     // 三段列宽固定：时间按「23:59」、自动锁定按最宽的「5分钟」预留，
     // 两行的时间、圆点、自动锁定右边缘因此严格对齐。
-    CGFloat timeoutWidth = [self als_widthForText:@"5分钟" font:_alsTimeoutLabel.font];
+    // 列宽只与字号有关，缓存测量结果，layout 不再反复量字符串。
+    static CGFloat cachedSize = 0, cachedTimeoutWidth = 0, cachedTimeWidth = 0;
+    CGFloat fontSize = _alsTimeoutLabel.font.pointSize;
+    if (fontSize != cachedSize) {
+        cachedSize = fontSize;
+        cachedTimeoutWidth = [self als_widthForText:@"5分钟" font:_alsTimeoutLabel.font];
+        cachedTimeWidth = [self als_widthForText:@"23:59" font:_alsTimeLabel.font];
+    }
+    CGFloat timeoutWidth = cachedTimeoutWidth;
     CGFloat dotWidth = 20.0;
-    CGFloat timeWidth = [self als_widthForText:@"23:59" font:_alsTimeLabel.font];
+    CGFloat timeWidth = cachedTimeWidth;
     CGFloat x = CGRectGetMaxX(bounds);
     _alsTimeoutLabel.frame = CGRectMake(x - timeoutWidth, 0, timeoutWidth, bounds.size.height);
     x -= timeoutWidth;
@@ -210,16 +218,14 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     return (idx != NSNotFound) ? [self als_timeoutTitles][idx] : @"永不";
 }
 
-- (NSString *)als_displayForPrefix:(NSString *)prefix {
-    return [NSString stringWithFormat:@"%@ · %@",
-            [self als_timeForPrefix:prefix], [self als_timeoutTitleForPrefix:prefix]];
-}
-
 /// 把一行的整串值与分段值（时间 / 自动锁定）一起写入 specifier，供 cell 固定列宽排版。
 - (void)als_updateSpecifier:(PSSpecifier *)spec prefix:(NSString *)prefix {
-    [spec setProperty:[self als_displayForPrefix:prefix] forKey:@"value"];
-    [spec setProperty:[self als_timeForPrefix:prefix] forKey:@"alsTime"];
-    [spec setProperty:[self als_timeoutTitleForPrefix:prefix] forKey:@"alsTimeout"];
+    // 时间/自动锁定只算一次（原先整串与分段各读一遍偏好，共 6 次）。
+    NSString *time = [self als_timeForPrefix:prefix];
+    NSString *timeout = [self als_timeoutTitleForPrefix:prefix];
+    [spec setProperty:[NSString stringWithFormat:@"%@ · %@", time, timeout] forKey:@"value"];
+    [spec setProperty:time forKey:@"alsTime"];
+    [spec setProperty:timeout forKey:@"alsTimeout"];
 }
 
 /// 把两个合并行的右侧显示刷新为当前偏好值。
