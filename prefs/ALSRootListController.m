@@ -25,7 +25,6 @@ static NSString *const kALSDomain = @"com.autolockschedule";
 }
 - (id)loadSpecifiersFromPlistName:(NSString *)name target:(id)target;
 - (void)reloadSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated;
-- (UITableView *)tableView;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath;
 @end
 
@@ -73,7 +72,25 @@ static NSString *const kALSDomain = @"com.autolockschedule";
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self als_refreshTimeValues];
-    [[self tableView] reloadData];
+    // PSListController 没有 tableView 方法（1.0.9 直接调用进设置即闪退，
+    // unrecognized selector）。按 tableView -> table -> _table 顺序安全取表，
+    // 都没有就跳过刷新，绝不抛异常。
+    UITableView *table = nil;
+    if ([self respondsToSelector:@selector(tableView)]) {
+        id v = [self performSelector:@selector(tableView)];
+        if ([v isKindOfClass:[UITableView class]]) table = v;
+    }
+    if (!table && [self respondsToSelector:@selector(table)]) {
+        id v = [self performSelector:@selector(table)];
+        if ([v isKindOfClass:[UITableView class]]) table = v;
+    }
+    if (!table) {
+        @try {
+            id v = [self valueForKey:@"_table"];
+            if ([v isKindOfClass:[UITableView class]]) table = v;
+        } @catch (__unused NSException *e) {}
+    }
+    [table reloadData];
 }
 
 #pragma mark - 偏好读写（键与 Tweak.m 一致）
