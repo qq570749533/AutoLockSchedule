@@ -1,4 +1,5 @@
 #import "ALSValuePicker.h"
+#import <AudioToolbox/AudioToolbox.h>
 
 static ALSValuePicker *gPicker = nil;
 
@@ -11,7 +12,9 @@ static const CGFloat kALSRowHeight = 36.0;
 static const CGFloat kALSWheelHeight = 216.0;
 // 循环列把标题重复这么多轮，初始停在正中间一轮，滑到接近两端时
 // 无动画跳回中间轮等价行，首尾相接一直滑。回调行号取余为真实下标。
-static const NSInteger kALSLoopRepeat = 20;
+// 8 轮足够首尾循环（初始停正中间轮，接近两端自动跳回），
+// 原 20 轮要建 1688 个 label，点开弹窗明显慢一拍。
+static const NSInteger kALSLoopRepeat = 8;
 
 @interface ALSValuePicker () <UIScrollViewDelegate>
 @property (nonatomic, copy) NSString *headerTitle;
@@ -25,6 +28,10 @@ static const NSInteger kALSLoopRepeat = 20;
 @property (nonatomic, strong) NSMutableArray<UIScrollView *> *columns;
 @property (nonatomic, strong) NSMutableArray<NSArray<UILabel *> *> *columnLabels;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *lastStyledCenters;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *lastTickRows;
+@property (nonatomic, strong) UISelectionFeedbackGenerator *feedback;
+@property (nonatomic, assign) BOOL tickArmed;
+@property (nonatomic, assign) BOOL tickSuppressed;
 - (void)als_refreshAllStyles;
 - (void)als_updateStylesForColumn:(UIScrollView *)col;
 @end
@@ -162,6 +169,7 @@ static const NSInteger kALSLoopRepeat = 20;
     self.columns = [NSMutableArray array];
     self.columnLabels = [NSMutableArray array];
     self.lastStyledCenters = [NSMutableArray array];
+    self.lastTickRows = [NSMutableArray array];
     CGFloat ratios3[3] = {0.28, 0.28, 0.44};
     CGFloat x = 8.0;
     CGFloat available = cardWidth - 16.0;
@@ -182,26 +190,32 @@ static const NSInteger kALSLoopRepeat = 20;
         NSInteger total = [self totalRowsInComponent:(NSInteger)i];
         col.contentSize = CGSizeMake(w, total * kALSRowHeight + pad * 2);
         NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithCapacity:(NSUInteger)total];
+        static UIFont *rowFont = nil;
+        static UIColor *rowColor = nil;
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+            rowFont = [UIFont systemFontOfSize:21];
+            rowColor = [UIColor colorWithWhite:0.45 alpha:1];
+        });
         for (NSInteger r = 0; r < total; r++) {
             UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, pad + r * kALSRowHeight, w, kALSRowHeight)];
             label.text = self.components[i][[self actualRowForDisplayRow:r inComponent:(NSInteger)i]];
-            label.font = [UIFont systemFontOfSize:21];
+            label.font = rowFont;
             label.textAlignment = NSTextAlignmentCenter;
             // 默认远离选中行：浅灰半透明；靠近中心时由 als_updateStyles 逐行改。
-            label.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+            label.textColor = rowColor;
             label.alpha = 0.12;
             label.backgroundColor = [UIColor clearColor];
             label.opaque = NO;
             label.layer.contents = nil;
             label.layer.zPosition = 10;
             label.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
-            label.adjustsFontSizeToFitWidth = YES;
-            label.minimumScaleFactor = 0.7;
             [col addSubview:label];
             [labels addObject:label];
         }
         [self.columnLabels addObject:labels];
         [self.lastStyledCenters addObject:@(NSIntegerMin / 2)];
+        [self.lastTickRows addObject:@(NSIntegerMin / 2)];
         NSInteger display = [self displayRowForActualRow:self.currentRows[i].integerValue
                                              inComponent:(NSInteger)i];
         col.contentOffset = CGPointMake(0, display * kALSRowHeight);
@@ -239,9 +253,18 @@ static const NSInteger kALSLoopRepeat = 20;
         }
     });
 
+    // 恢复原生 UIPickerView 的滑动 tick 声 + 震动（自绘滚轮时丢了）：
+    // 记录各列当前行，之后中心行每变一格响一声、震一下。
+    for (UIScrollView *col in self.columns) {
+        self.lastTickRows[col.tag] = @(llround(col.contentOffset.y / kALSRowHeight));
+    }
+    self.feedback = [[UISelectionFeedbackGenerator alloc] init];
+    [self.feedback prepare];
+    self.tickArmed = YES;
+
     card.alpha = 0;
-    card.transform = CGAffineTransformMakeScale(0.92, 0.92);
-    [UIView animateWithDuration:0.22
+    card.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    [UIView animateWithDuration:0.16
                           delay:0
                         options:UIViewAnimationOptionCurveEaseOut
                      animations:^{
@@ -303,19 +326,30 @@ static const NSInteger kALSLoopRepeat = 20;
     NSInteger prev = self.lastStyledCenters[component].integerValue;
     NSInteger lo = MAX(0, MIN(prev, c) - 6);
     NSInteger hi = MIN((NSInteger)labels.count - 1, MAX(prev, c) + 6);
-    col.layer.contents = nil;
+    if (col.layer.contents) {
+        col.layer.contents = nil;
+    }
+    static UIFont *normalFont = nil;
+    static UIFont *boldFont = nil;
+    static dispatch_once_t fontOnce;
+    dispatch_once(&fontOnce, ^{
+        normalFont = [UIFont systemFontOfSize:21];
+        boldFont = [UIFont boldSystemFontOfSize:22];
+    });
     for (NSInteger r = lo; r <= hi; r++) {
         UILabel *label = labels[r];
-        label.layer.contents = nil;
-        // 清掉 contents 后必须强制重绘，否则已渲染的文字被清掉又不重画，
-        // label 会一直空白到下一次滑动触发重刷。
-        [label setNeedsDisplay];
+        // 只在主题真给 label 染了壁纸（contents 非空）时才清并强制重绘：
+        // 清掉 contents 后不重绘文字会空白；contents 本来为空时每帧
+        // setNeedsDisplay 是纯浪费，滑动和开弹窗都会卡。
+        if (label.layer.contents) {
+            label.layer.contents = nil;
+            [label setNeedsDisplay];
+        }
         CGFloat d = fabs((CGFloat)r - center);
         // 选中（d=0）纯黑；离开中心迅速变浅灰，之后只靠 alpha 继续渐隐。
         label.textColor = [UIColor colorWithWhite:0.45 * MIN(d, 1.0) alpha:1];
         label.alpha = MAX(0.12, exp(-0.65 * d));
-        label.font = (d < 0.5) ? [UIFont boldSystemFontOfSize:22]
-                               : [UIFont systemFontOfSize:21];
+        label.font = (d < 0.5) ? boldFont : normalFont;
         // 越远纵向压得越扁（图二的滚轮透视感），选中行略放大。
         CGFloat sy = MAX(0.3, 1.0 - 0.07 * d - 0.06 * d * d);
         CGFloat sx = 1.0 + 0.1 * MAX(0.0, 1.0 - d);
@@ -326,6 +360,21 @@ static const NSInteger kALSLoopRepeat = 20;
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
     [self als_updateStylesForColumn:scrollView];
+    if (!self.tickArmed || self.tickSuppressed) {
+        return;
+    }
+    NSInteger component = scrollView.tag;
+    if (component < 0 || component >= (NSInteger)self.lastTickRows.count) {
+        return;
+    }
+    NSInteger row = (NSInteger)llround(scrollView.contentOffset.y / kALSRowHeight);
+    if (row != self.lastTickRows[component].integerValue) {
+        self.lastTickRows[component] = @(row);
+        // 1157 = wheels_of_time.caf，原生滚轮每格的 tick 声。
+        AudioServicesPlaySystemSound(1157);
+        [self.feedback selectionChanged];
+        [self.feedback prepare];
+    }
 }
 
 #pragma mark - 滚轮吸附与回调
@@ -358,7 +407,12 @@ static const NSInteger kALSLoopRepeat = 20;
         NSInteger count = (NSInteger)self.components[component].count;
         if (row < count * 2 || row >= count * (kALSLoopRepeat - 2)) {
             NSInteger mid = [self displayRowForActualRow:actual inComponent:component];
+            self.tickSuppressed = YES;
             col.contentOffset = CGPointMake(0, mid * kALSRowHeight);
+            self.tickSuppressed = NO;
+            if (component < (NSInteger)self.lastTickRows.count) {
+                self.lastTickRows[component] = @(mid);
+            }
         }
     }
     if (self.currentRows[component].integerValue != actual) {
