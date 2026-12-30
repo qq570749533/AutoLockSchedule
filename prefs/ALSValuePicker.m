@@ -2,6 +2,38 @@
 
 static ALSValuePicker *gPicker = nil;
 
+// 弹窗背景固定纯白，不用原生动态色：用户的设置页背景主题会给原生
+// 背景/UIPickerView 内部视图染色（滚轮区出现设置页壁纸），所以卡片、
+// 滚轮及其内部子视图全部强制白底、清掉 layer.contents 图片，并锁定
+// 浅色外观，文字固定黑色，不跟随系统/主题。
+@interface ALSWhitePickerView : UIPickerView
+@end
+
+@implementation ALSWhitePickerView
+
+- (void)als_forceWhite:(UIView *)view {
+    if (![view isKindOfClass:[UILabel class]]) {
+        view.backgroundColor = [UIColor whiteColor];
+        view.opaque = YES;
+        view.layer.contents = nil;
+    }
+    for (UIView *sub in view.subviews) {
+        [self als_forceWhite:sub];
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.backgroundColor = [UIColor whiteColor];
+    self.opaque = YES;
+    self.layer.contents = nil;
+    for (UIView *sub in self.subviews) {
+        [self als_forceWhite:sub];
+    }
+}
+
+@end
+
 // 循环列把标题重复这么多轮，初始停在正中间一轮，上下都能一直滑、
 // 首尾相接（如 0点 上滑到 23点、59分 下滑到 0分）；滑到接近两端时
 // 无动画跳回中间轮的等价行，用户无感知。回调行号始终取余为真实下标。
@@ -127,7 +159,9 @@ static const NSInteger kALSLoopRepeat = 200;
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake((bounds.size.width - cardWidth) / 2.0,
                                                               (bounds.size.height - cardHeight) / 2.0,
                                                               cardWidth, cardHeight)];
-    card.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    card.backgroundColor = [UIColor whiteColor];
+    card.opaque = YES;
+    card.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     card.layer.cornerRadius = 20;
     card.layer.masksToBounds = YES;
     self.card = card;
@@ -138,17 +172,20 @@ static const NSInteger kALSLoopRepeat = 200;
     header.text = self.headerTitle;
     header.textAlignment = NSTextAlignmentCenter;
     header.font = [UIFont boldSystemFontOfSize:17];
-    header.textColor = [UIColor labelColor];
+    header.textColor = [UIColor blackColor];
     [card addSubview:header];
 
     UIView *hairline = [[UIView alloc] initWithFrame:CGRectMake(0, 48, cardWidth, 0.5)];
     hairline.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    hairline.backgroundColor = [UIColor separatorColor];
+    hairline.backgroundColor = [UIColor colorWithWhite:0.85 alpha:1];
     [card addSubview:hairline];
 
     // 滚轮区 216 高：多列并排（如小时 0-23 点 / 分钟 00-59 分 / 自动锁定），
     // 同一菜单里同时滑动调整；循环列首尾相接，一直上下滑。
-    UIPickerView *picker = [[UIPickerView alloc] initWithFrame:CGRectMake(0, 48, cardWidth, 216)];
+    ALSWhitePickerView *picker = [[ALSWhitePickerView alloc] initWithFrame:CGRectMake(0, 48, cardWidth, 216)];
+    picker.backgroundColor = [UIColor whiteColor];
+    picker.opaque = YES;
+    picker.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     picker.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     picker.dataSource = self;
     picker.delegate = self;
@@ -273,7 +310,7 @@ static const NSInteger kALSLoopRepeat = 200;
     NSString *text = [self pickerView:pickerView titleForRow:row forComponent:component];
     return [[NSAttributedString alloc] initWithString:text
                                            attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:21],
-                                                        NSForegroundColorAttributeName: [UIColor labelColor]}];
+                                                        NSForegroundColorAttributeName: [UIColor blackColor]}];
 }
 
 - (void)pickerView:(UIPickerView *)pickerView didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
