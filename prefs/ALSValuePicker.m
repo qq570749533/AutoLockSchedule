@@ -34,6 +34,7 @@ static const NSInteger kALSLoopRepeat = 8;
 @property (nonatomic, assign) BOOL tickSuppressed;
 - (void)als_refreshAllStyles;
 - (void)als_updateStylesForColumn:(UIScrollView *)col;
+- (void)als_updateStylesForColumn:(UIScrollView *)col forceRedraw:(BOOL)forceRedraw;
 @end
 
 @implementation ALSValuePicker
@@ -309,13 +310,22 @@ static const NSInteger kALSLoopRepeat = 8;
             NSInteger c = (NSInteger)llround(col.contentOffset.y / kALSRowHeight);
             self.lastStyledCenters[component] = @(c);
         }
-        [self als_updateStylesForColumn:col];
+        // 首次显示必须强制重绘：主题可能已把 label 的 layer.contents
+        // 清掉（文字位图没了），而颜色/alpha/字体与上次相同，UILabel
+        // 不会自己标记重绘，非选中行就整片空白（选中行因换粗体字
+        // 触发了重绘所以看得见，1.0.21 真机现象）。这里只在进窗口/
+        // 动画完成时各刷一次，不进滑动热路径。
+        [self als_updateStylesForColumn:col forceRedraw:YES];
     }
 }
 
 // 只改中心附近 ±6 行（循环列有上千 label，全量改会卡滑动）；
 // 上一帧改过的行一并重算，滑远后自动回到浅灰半透明默认态。
 - (void)als_updateStylesForColumn:(UIScrollView *)col {
+    [self als_updateStylesForColumn:col forceRedraw:NO];
+}
+
+- (void)als_updateStylesForColumn:(UIScrollView *)col forceRedraw:(BOOL)forceRedraw {
     NSInteger component = col.tag;
     if (component < 0 || component >= (NSInteger)self.columnLabels.count) {
         return;
@@ -344,6 +354,9 @@ static const NSInteger kALSLoopRepeat = 8;
         if (label.layer.contents) {
             label.layer.contents = nil;
             [label setNeedsDisplay];
+        } else if (forceRedraw) {
+            [label setNeedsDisplay];
+            [label.layer setNeedsDisplay];
         }
         CGFloat d = fabs((CGFloat)r - center);
         // 选中（d=0）纯黑；离开中心迅速变浅灰，之后只靠 alpha 继续渐隐。
