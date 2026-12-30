@@ -1,23 +1,60 @@
 #import <UIKit/UIKit.h>
 #import "ALSValuePicker.h"
 
+// 每时段只占一行：开始时间（小时+分钟）与自动锁定合并在同一行、同一菜单里调整。
+// 底层偏好键不变（dayHour/dayMinute/dayTimeout、nightHour/nightMinute/nightTimeout），
+// Tweak.m 无需改动，默认值也不变。
+
+static NSString *const kALSDomain = @"com.autolockschedule";
+
 @interface PSSpecifier : NSObject
 - (id)propertyForKey:(NSString *)key;
 - (void)setProperty:(id)value forKey:(NSString *)key;
 @end
 
 @interface PSTableCell : UITableViewCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)reuseIdentifier
+                    specifier:(PSSpecifier *)specifier;
 - (PSSpecifier *)specifier;
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier;
 @end
 
 @interface PSListController : UIViewController {
     NSArray *_specifiers;
 }
 - (id)loadSpecifiersFromPlistName:(NSString *)name target:(id)target;
-- (id)readPreferenceValue:(PSSpecifier *)specifier;
-- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier;
 - (void)reloadSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated;
+- (UITableView *)tableView;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath;
+@end
+
+/// 合并行 cell：左侧标签，右侧灰字显示「9:01 · 5分钟」+ 箭头。
+@interface ALSTimeCell : PSTableCell
+@end
+
+@implementation ALSTimeCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style
+              reuseIdentifier:(NSString *)reuseIdentifier
+                    specifier:(PSSpecifier *)specifier {
+    // 强制 Value1 样式，保证右侧有 detailTextLabel 显示合并值。
+    return [super initWithStyle:UITableViewCellStyleValue1
+                reuseIdentifier:reuseIdentifier
+                      specifier:specifier];
+}
+
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
+    [super refreshCellContentsWithSpecifier:specifier];
+    id label = [specifier propertyForKey:@"label"];
+    if ([label isKindOfClass:[NSString class]]) {
+        self.textLabel.text = label;
+    }
+    id value = [specifier propertyForKey:@"value"];
+    self.detailTextLabel.text = [value isKindOfClass:[NSString class]] ? value : @"";
+    self.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+}
+
 @end
 
 @interface ALSRootListController : PSListController
@@ -28,9 +65,74 @@
 - (id)specifiers {
     if (!_specifiers) {
         _specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        [self als_refreshTimeValues];
     }
     return _specifiers;
 }
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self als_refreshTimeValues];
+    [[self tableView] reloadData];
+}
+
+#pragma mark - 偏好读写（键与 Tweak.m 一致）
+
+- (long long)als_intForKey:(NSString *)key default:(long long)def {
+    CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key,
+                                                     (__bridge CFStringRef)kALSDomain);
+    id value = CFBridgingRelease(v);
+    return value ? [value longLongValue] : def;
+}
+
+- (void)als_setInt:(long long)value forKey:(NSString *)key {
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                             (__bridge CFPropertyListRef)@(value),
+                             (__bridge CFStringRef)kALSDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kALSDomain);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.autolockschedule/prefsChanged"),
+                                         NULL, NULL, YES);
+}
+
+- (NSArray<NSString *> *)als_timeoutTitles {
+    return @[@"30秒", @"1分钟", @"2分钟", @"3分钟", @"4分钟", @"5分钟", @"永不"];
+}
+
+- (NSArray<NSNumber *> *)als_timeoutValues {
+    return @[@30, @60, @120, @180, @240, @300, @2147483647];
+}
+
+- (BOOL)als_isNightPrefix:(NSString *)prefix {
+    return [prefix isEqualToString:@"night"];
+}
+
+- (NSString *)als_displayForPrefix:(NSString *)prefix {
+    BOOL night = [self als_isNightPrefix:prefix];
+    long long hour = [self als_intForKey:[prefix stringByAppendingString:@"Hour"]
+                                 default:(night ? 23 : 7)];
+    long long minute = [self als_intForKey:[prefix stringByAppendingString:@"Minute"] default:0];
+    long long timeout = [self als_intForKey:[prefix stringByAppendingString:@"Timeout"]
+                                    default:(night ? 300 : 2147483647)];
+    NSUInteger idx = [[self als_timeoutValues] indexOfObject:@(timeout)];
+    NSString *timeoutTitle = (idx != NSNotFound) ? [self als_timeoutTitles][idx] : @"永不";
+    return [NSString stringWithFormat:@"%lld:%02lld · %@", hour, minute, timeoutTitle];
+}
+
+/// 把两个合并行的右侧显示刷新为当前偏好值。
+- (void)als_refreshTimeValues {
+    CFPreferencesAppSynchronize((__bridge CFStringRef)kALSDomain);
+    for (PSSpecifier *spec in _specifiers) {
+        if ([[spec propertyForKey:@"alsPicker"] isEqualToString:@"timeTimeout"]) {
+            NSString *prefix = [spec propertyForKey:@"alsPrefix"];
+            if ([prefix isKindOfClass:[NSString class]]) {
+                [spec setProperty:[self als_displayForPrefix:prefix] forKey:@"value"];
+            }
+        }
+    }
+}
+
+#pragma mark - 点开合并菜单
 
 /// 带 alsPicker 标记的行：点开直接弹滚轮菜单，不跳子页。
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -40,7 +142,7 @@
         spec = [(PSTableCell *)cell specifier];
     }
     id kind = [spec propertyForKey:@"alsPicker"];
-    if (!spec || ![kind isKindOfClass:[NSString class]]) {
+    if (!spec || ![kind isEqualToString:@"timeTimeout"]) {
         // 其它行交回父类默认处理；父类未实现该 delegate 时直接忽略，避免 unrecognized selector 崩溃。
         if ([PSListController instancesRespondToSelector:@selector(tableView:didSelectRowAtIndexPath:)]) {
             [super tableView:tableView didSelectRowAtIndexPath:indexPath];
@@ -48,68 +150,60 @@
         return;
     }
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    [self als_presentPickerForSpecifier:spec kind:kind];
+    [self als_presentTimePickerForSpecifier:spec];
 }
 
-- (void)als_presentPickerForSpecifier:(PSSpecifier *)spec kind:(NSString *)kind {
-    id titlesObj = [spec propertyForKey:@"validTitles"];
-    id valuesObj = [spec propertyForKey:@"validValues"];
-    if (![titlesObj isKindOfClass:[NSArray class]] || ![titlesObj count]) {
+/// 同一菜单三列滚轮：小时（0时–23时）/ 分钟（00分–59分）/ 自动锁定，可同时调整，滑动即生效。
+- (void)als_presentTimePickerForSpecifier:(PSSpecifier *)spec {
+    NSString *prefix = [spec propertyForKey:@"alsPrefix"];
+    if (![prefix isKindOfClass:[NSString class]]) {
         return;
     }
-    NSArray *titles = titlesObj;
-    NSArray *values = [valuesObj isKindOfClass:[NSArray class]] ? valuesObj : @[];
+    BOOL night = [self als_isNightPrefix:prefix];
 
-    NSInteger row = [self als_rowForSpecifier:spec kind:kind titles:titles values:values];
-    NSString *label = [spec propertyForKey:@"label"];
+    NSMutableArray<NSString *> *hourTitles = [NSMutableArray arrayWithCapacity:24];
+    for (NSInteger h = 0; h < 24; h++) {
+        [hourTitles addObject:[NSString stringWithFormat:@"%ld时", (long)h]];
+    }
+    NSMutableArray<NSString *> *minuteTitles = [NSMutableArray arrayWithCapacity:60];
+    for (NSInteger m = 0; m < 60; m++) {
+        [minuteTitles addObject:[NSString stringWithFormat:@"%02ld分", (long)m]];
+    }
+    NSArray<NSString *> *timeoutTitles = [self als_timeoutTitles];
+    NSArray<NSNumber *> *timeoutValues = [self als_timeoutValues];
+
+    long long hour = [self als_intForKey:[prefix stringByAppendingString:@"Hour"]
+                                 default:(night ? 23 : 7)];
+    long long minute = [self als_intForKey:[prefix stringByAppendingString:@"Minute"] default:0];
+    long long timeout = [self als_intForKey:[prefix stringByAppendingString:@"Timeout"]
+                                    default:(night ? 300 : 2147483647)];
+    NSUInteger timeoutRow = [timeoutValues indexOfObject:@(timeout)];
+    if (timeoutRow == NSNotFound) {
+        timeoutRow = timeoutTitles.count - 1;
+    }
 
     __weak typeof(self) weakSelf = self;
-    [ALSValuePicker presentWithTitle:([label isKindOfClass:[NSString class]] ? label : @"选择")
-                              titles:titles
-                          currentRow:row
-                              onPick:^(NSInteger index) {
-        [weakSelf als_applyIndex:index specifier:spec titles:titles values:values];
+    [ALSValuePicker presentWithTitle:@"开始时间 / 自动锁定"
+                          components:@[hourTitles, minuteTitles, timeoutTitles]
+                         currentRows:@[@(hour), @(minute), @(timeoutRow)]
+                              onPick:^(NSInteger component, NSInteger row) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (component == 0) {
+            [strongSelf als_setInt:row forKey:[prefix stringByAppendingString:@"Hour"]];
+        } else if (component == 1) {
+            [strongSelf als_setInt:row forKey:[prefix stringByAppendingString:@"Minute"]];
+        } else if (component == 2 && row >= 0 && row < (NSInteger)timeoutValues.count) {
+            [strongSelf als_setInt:timeoutValues[row].longLongValue
+                            forKey:[prefix stringByAppendingString:@"Timeout"]];
+        } else {
+            return;
+        }
+        [spec setProperty:[strongSelf als_displayForPrefix:prefix] forKey:@"value"];
+        [strongSelf reloadSpecifier:spec animated:YES];
     }];
-}
-
-- (NSInteger)als_rowForSpecifier:(PSSpecifier *)spec
-                            kind:(NSString *)kind
-                          titles:(NSArray *)titles
-                          values:(NSArray *)values {
-    id current = [self readPreferenceValue:spec];
-    if (!current) {
-        current = [spec propertyForKey:@"default"];
-    }
-    NSInteger row = 0;
-    if ([current isKindOfClass:[NSNumber class]] || [current isKindOfClass:[NSString class]]) {
-        NSUInteger idx = [values indexOfObject:current];
-        if (idx == NSNotFound) {
-            idx = [values indexOfObject:@([current integerValue])];
-        }
-        if (idx == NSNotFound && [kind isEqualToString:@"minute"]) {
-            NSInteger v = [current integerValue];
-            if (v >= 0 && v < 60 && v < (NSInteger)[titles count]) {
-                idx = (NSUInteger)v;
-            }
-        }
-        if (idx != NSNotFound && idx < [titles count]) {
-            row = (NSInteger)idx;
-        }
-    }
-    return row;
-}
-
-- (void)als_applyIndex:(NSInteger)index
-             specifier:(PSSpecifier *)spec
-                titles:(NSArray *)titles
-                values:(NSArray *)values {
-    if (index < 0 || index >= (NSInteger)[titles count]) {
-        return;
-    }
-    id value = (index < (NSInteger)[values count]) ? values[index] : @(index);
-    [self setPreferenceValue:value specifier:spec];
-    [spec setProperty:titles[index] forKey:@"value"];
-    [self reloadSpecifier:spec animated:YES];
 }
 
 @end

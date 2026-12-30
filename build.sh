@@ -13,7 +13,7 @@ cp AutoLockSchedule.plist build/root/Library/MobileSubstrate/DynamicLibraries/
 clang $CFLAGS tool.m -framework Foundation -o build/root/usr/local/bin/autolocktool
 codesign -f -s - --entitlements tool.entitlements build/root/usr/local/bin/autolocktool
 clang $CFLAGS -dynamiclib prefs/ALSRootListController.m prefs/ALSValuePicker.m -framework Foundation -framework UIKit -F"$SDK/System/Library/PrivateFrameworks" -framework Preferences -o build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/AutoLockSchedule
-cp prefs/Info.plist prefs/Root.plist build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/
+cp prefs/Info.plist prefs/Root.plist prefs/icon.png prefs/icon@2x.png prefs/icon@3x.png build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/
 cp prefs/entry.plist build/root/Library/PreferenceLoader/Preferences/AutoLockSchedule.plist
 codesign -f -s - build/root/Library/MobileSubstrate/DynamicLibraries/AutoLockSchedule.dylib
 codesign -f -s - build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/AutoLockSchedule
