@@ -71,6 +71,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    self.title = @"定时自动锁定"; // 顶部中间标题
     [self als_refreshTimeValues];
     // PSListController 没有 tableView 方法（1.0.9 直接调用进设置即闪退，
     // unrecognized selector）。按 tableView -> table -> _table 顺序安全取表，

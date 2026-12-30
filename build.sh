@@ -17,6 +17,8 @@ cp prefs/Info.plist prefs/Root.plist prefs/icon.png prefs/icon@2x.png prefs/icon
 cp prefs/entry.plist build/root/Library/PreferenceLoader/Preferences/AutoLockSchedule.plist
 codesign -f -s - build/root/Library/MobileSubstrate/DynamicLibraries/AutoLockSchedule.dylib
 codesign -f -s - build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/AutoLockSchedule
+# 不留 _CodeSignature 目录（codesign 封 bundle 生成，二进制内嵌签名保留）
+rm -rf build/root/Library/PreferenceBundles/AutoLockSchedule.bundle/_CodeSignature
 chmod 755 build/root/usr/local/bin/autolocktool
 find build/root -type d -exec chmod 755 {} +
 VER=$(awk '/^Version:/{print $2; exit}' control)
