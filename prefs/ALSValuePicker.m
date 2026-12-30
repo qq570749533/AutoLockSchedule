@@ -11,14 +11,20 @@ static ALSValuePicker *gPicker = nil;
 
 @implementation ALSWhitePickerView
 
-- (void)als_forceWhite:(UIView *)view {
-    if (![view isKindOfClass:[UILabel class]]) {
-        view.backgroundColor = [UIColor whiteColor];
-        view.opaque = YES;
-        view.layer.contents = nil;
+// 只强制文字黑色，不再把所有内部子视图刷成不透明白底：
+// UIPickerView 内部有盖在文字上层的渐隐/遮罩视图，刷白会把
+// 滚轮文字整片盖住（1.0.15 白底白字看不见）。背景图片由
+// viewForRow 的自带白底黑字 label 盖住即可。
+- (void)als_forceBlackText:(UIView *)view {
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        label.textColor = [UIColor blackColor];
+        label.backgroundColor = [UIColor whiteColor];
+        label.opaque = YES;
+        label.layer.contents = nil;
     }
     for (UIView *sub in view.subviews) {
-        [self als_forceWhite:sub];
+        [self als_forceBlackText:sub];
     }
 }
 
@@ -28,7 +34,7 @@ static ALSValuePicker *gPicker = nil;
     self.opaque = YES;
     self.layer.contents = nil;
     for (UIView *sub in self.subviews) {
-        [self als_forceWhite:sub];
+        [self als_forceBlackText:sub];
     }
 }
 
@@ -311,6 +317,23 @@ static const NSInteger kALSLoopRepeat = 200;
     return [[NSAttributedString alloc] initWithString:text
                                            attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:21],
                                                         NSForegroundColorAttributeName: [UIColor blackColor]}];
+}
+
+// 自带白底黑字 label：盖住设置页背景主题给滚轮行染的壁纸，
+// 文字颜色也不被主题改成白色。
+- (UIView *)pickerView:(UIPickerView *)pickerView viewForRow:(NSInteger)row forComponent:(NSInteger)component reusingView:(UIView *)view {
+    UILabel *label = [view isKindOfClass:[UILabel class]] ? (UILabel *)view : [[UILabel alloc] init];
+    label.text = [self pickerView:pickerView titleForRow:row forComponent:component];
+    label.font = [UIFont systemFontOfSize:21];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.textColor = [UIColor blackColor];
+    label.backgroundColor = [UIColor whiteColor];
+    label.opaque = YES;
+    label.layer.contents = nil;
+    label.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    label.adjustsFontSizeToFitWidth = YES;
+    label.minimumScaleFactor = 0.7;
+    return label;
 }
 
 - (void)pickerView:(UIPickerView *)pickerView didSelectRow:(NSInteger)row inComponent:(NSInteger)component {
