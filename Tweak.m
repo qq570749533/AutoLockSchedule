@@ -86,7 +86,6 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
         if (ok) {
             gLastApplied = seconds;
             gFailCount = 0;
-            NSLog(@"[AutoLockSchedule] applied %lld (eff=%lld)", seconds, eff);
         } else {
             gLastApplied = -2;
             gFailCount++;
@@ -147,23 +146,34 @@ static void Apply(long long seconds) {
     });
 }
 
+static long long Clamp(long long v, long long lo, long long hi) { return v < lo ? lo : (v > hi ? hi : v); }
+static long long ValidTimeout(long long v) {
+    switch (v) { case 30: case 60: case 120: case 180: case 240: case 300: return v; default: return kNever; }
+}
+
 static void Check(void) {
     CFPreferencesAppSynchronize((__bridge CFStringRef)kDomain);
     if (!PrefBool(@"enabled", YES)) { gLastApplied = -2; return; }
-    long long dayStart = PrefInt(@"dayHour", 7) * 60 + PrefInt(@"dayMinute", 0);
-    long long nightStart = PrefInt(@"nightHour", 23) * 60 + PrefInt(@"nightMinute", 0);
-    NSDateComponents *c = [[NSCalendar currentCalendar]
-        components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
+    long long dayStart = Clamp(PrefInt(@"dayHour", 7), 0, 23) * 60 + Clamp(PrefInt(@"dayMinute", 0), 0, 59);
+    long long nightStart = Clamp(PrefInt(@"nightHour", 23), 0, 23) * 60 + Clamp(PrefInt(@"nightMinute", 0), 0, 59);
+    static NSCalendar *cal = nil;
+    if (!cal) cal = [NSCalendar currentCalendar];
+    NSDateComponents *c = [cal components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
     long long now = c.hour * 60 + c.minute;
     BOOL isDay;
     if (dayStart <= nightStart) isDay = (now >= dayStart && now < nightStart);
     else isDay = (now >= dayStart || now < nightStart);
-    long long target = isDay ? PrefInt(@"dayTimeout", kNever) : PrefInt(@"nightTimeout", 300);
+    long long target = ValidTimeout(isDay ? PrefInt(@"dayTimeout", kNever) : PrefInt(@"nightTimeout", 300));
     Apply(target);
 }
 
 static void PrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // 滚轮滑动每 tick 都发通知，合并防抖：只应用最终值，避免重复写 MC。
+    static long long seq = 0;
+    long long my = ++seq;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (my != seq) return;
         gLastApplied = -2;
         gFailCount = 0;
         Check();
@@ -177,6 +187,7 @@ __attribute__((constructor)) static void Init(void) {
         dispatch_async(dispatch_get_main_queue(), ^{
             NSTimer *t = [NSTimer timerWithTimeInterval:30.0 repeats:YES
                                                   block:^(NSTimer *timer) { Check(); }];
+            t.tolerance = 5.0;
             [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
                            dispatch_get_main_queue(), ^{ Check(); });

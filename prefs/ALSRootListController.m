@@ -114,11 +114,15 @@ static NSString *const kALSDomain = @"com.autolockschedule";
 }
 
 - (NSArray<NSString *> *)als_timeoutTitles {
-    return @[@"30秒", @"1分钟", @"2分钟", @"3分钟", @"4分钟", @"5分钟", @"永不"];
+    static NSArray *titles = nil;
+    if (!titles) titles = @[@"30秒", @"1分钟", @"2分钟", @"3分钟", @"4分钟", @"5分钟", @"永不"];
+    return titles;
 }
 
 - (NSArray<NSNumber *> *)als_timeoutValues {
-    return @[@30, @60, @120, @180, @240, @300, @2147483647];
+    static NSArray *values = nil;
+    if (!values) values = @[@30, @60, @120, @180, @240, @300, @2147483647];
+    return values;
 }
 
 - (BOOL)als_isNightPrefix:(NSString *)prefix {
@@ -179,13 +183,15 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     }
     BOOL night = [self als_isNightPrefix:prefix];
 
-    NSMutableArray<NSString *> *hourTitles = [NSMutableArray arrayWithCapacity:24];
-    for (NSInteger h = 0; h < 24; h++) {
-        [hourTitles addObject:[NSString stringWithFormat:@"%ld点", (long)h]];
-    }
-    NSMutableArray<NSString *> *minuteTitles = [NSMutableArray arrayWithCapacity:60];
-    for (NSInteger m = 0; m < 60; m++) {
-        [minuteTitles addObject:[NSString stringWithFormat:@"%02ld分", (long)m]];
+    static NSArray<NSString *> *hourTitles = nil;
+    static NSArray<NSString *> *minuteTitles = nil;
+    if (!hourTitles) {
+        NSMutableArray *h = [NSMutableArray arrayWithCapacity:24];
+        for (NSInteger i = 0; i < 24; i++) [h addObject:[NSString stringWithFormat:@"%ld点", (long)i]];
+        hourTitles = [h copy];
+        NSMutableArray *m = [NSMutableArray arrayWithCapacity:60];
+        for (NSInteger i = 0; i < 60; i++) [m addObject:[NSString stringWithFormat:@"%02ld分", (long)i]];
+        minuteTitles = [m copy];
     }
     NSArray<NSString *> *timeoutTitles = [self als_timeoutTitles];
     NSArray<NSNumber *> *timeoutValues = [self als_timeoutValues];
