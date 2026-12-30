@@ -31,35 +31,6 @@ static const NSInteger kALSLoopRepeat = 20;
 
 @implementation ALSValuePicker
 
-+ (BOOL)isPresenting {
-    return gPicker != nil;
-}
-
-+ (void)presentWithTitle:(NSString *)title
-                  titles:(NSArray<NSString *> *)titles
-              currentRow:(NSInteger)currentRow
-                  onPick:(void (^)(NSInteger))onPick {
-    [self presentWithTitle:title
-                components:@[titles ?: @[]]
-               currentRows:@[@(currentRow)]
-                    onPick:^(NSInteger component, NSInteger row) {
-        if (onPick) {
-            onPick(row);
-        }
-    }];
-}
-
-+ (void)presentWithTitle:(NSString *)title
-              components:(NSArray<NSArray<NSString *> *> *)components
-             currentRows:(NSArray<NSNumber *> *)currentRows
-                  onPick:(void (^)(NSInteger, NSInteger))onPick {
-    [self presentWithTitle:title
-                components:components
-               currentRows:currentRows
-         loopingComponents:[NSIndexSet indexSet]
-                    onPick:onPick];
-}
-
 + (void)presentWithTitle:(NSString *)title
               components:(NSArray<NSArray<NSString *> *> *)components
              currentRows:(NSArray<NSNumber *> *)currentRows
@@ -106,10 +77,6 @@ static const NSInteger kALSLoopRepeat = 20;
     }
     [p showInWindow:win];
     gPicker = p;
-}
-
-+ (void)dismiss {
-    [gPicker dismissSelf];
 }
 
 #pragma mark - 视图

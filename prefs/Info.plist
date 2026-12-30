@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
+	<string>zh_CN</string>
 	<key>CFBundleExecutable</key>
 	<string>AutoLockSchedule</string>
 	<key>CFBundleIdentifier</key>
@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.0.20</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.0</string>
+	<string>1.0.20</string>
 	<key>NSPrincipalClass</key>
 	<string>ALSRootListController</string>
 </dict>

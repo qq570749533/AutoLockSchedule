@@ -16,7 +16,6 @@ static long long gGeneration = 0;
 static int gFailCount = 0;
 static id gConn = nil;
 static NSString *gSetting = nil;
-static NSNumber *gVal = nil;
 
 static void Check(void);
 static long long CurrentTarget(void);
@@ -83,7 +82,7 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
             ok = YES;
             NSLog(@"[AutoLockSchedule] Never MC failed (eff=%lld timeout=%d), SBDontLockEver fallback", eff, timedOut);
         }
-        gConn = nil; gSetting = nil; gVal = nil;
+        gConn = nil; gSetting = nil;
         if (ok) {
             gLastApplied = seconds;
             gFailCount = 0;
@@ -128,8 +127,7 @@ static void Apply(long long seconds) {
     long long generation = ++gGeneration;
     gConn = conn;
     gSetting = setting;
-    gVal = @(seconds);
-    NSNumber *val = gVal;
+    NSNumber *val = @(seconds);
     void (^completion)(void) = [^{ FinishApply(seconds, generation, NO); } copy];
     NSMethodSignature *sig = [conn methodSignatureForSelector:sel];
     NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
