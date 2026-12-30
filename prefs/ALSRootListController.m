@@ -170,7 +170,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     [self als_presentTimePickerForSpecifier:spec];
 }
 
-/// 同一菜单三列滚轮：小时（0时–23时）/ 分钟（00分–59分）/ 自动锁定，可同时调整，滑动即生效。
+/// 同一菜单三列滚轮：小时（0点–23点，循环滚动）/ 分钟（00分–59分）/ 自动锁定，可同时调整，滑动即生效。
 - (void)als_presentTimePickerForSpecifier:(PSSpecifier *)spec {
     NSString *prefix = [spec propertyForKey:@"alsPrefix"];
     if (![prefix isKindOfClass:[NSString class]]) {
@@ -180,7 +180,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
 
     NSMutableArray<NSString *> *hourTitles = [NSMutableArray arrayWithCapacity:24];
     for (NSInteger h = 0; h < 24; h++) {
-        [hourTitles addObject:[NSString stringWithFormat:@"%ld时", (long)h]];
+        [hourTitles addObject:[NSString stringWithFormat:@"%ld点", (long)h]];
     }
     NSMutableArray<NSString *> *minuteTitles = [NSMutableArray arrayWithCapacity:60];
     for (NSInteger m = 0; m < 60; m++) {
@@ -203,6 +203,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     [ALSValuePicker presentWithTitle:@"开始时间 / 自动锁定"
                           components:@[hourTitles, minuteTitles, timeoutTitles]
                          currentRows:@[@(hour), @(minute), @(timeoutRow)]
+                   loopingComponents:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]
                               onPick:^(NSInteger component, NSInteger row) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {

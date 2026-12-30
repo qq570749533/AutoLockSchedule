@@ -2,9 +2,15 @@
 
 static ALSValuePicker *gPicker = nil;
 
+// 循环列把标题重复这么多轮，初始停在正中间一轮，上下都能一直滑、
+// 首尾相接（如 0点 上滑到 23点、59分 下滑到 0分）；滑到接近两端时
+// 无动画跳回中间轮的等价行，用户无感知。回调行号始终取余为真实下标。
+static const NSInteger kALSLoopRepeat = 200;
+
 @interface ALSValuePicker () <UIPickerViewDataSource, UIPickerViewDelegate>
 @property (nonatomic, copy) NSString *headerTitle;
 @property (nonatomic, copy) NSArray<NSArray<NSString *> *> *components;
+@property (nonatomic, strong) NSIndexSet *loopingComponents;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *currentRows;
 @property (nonatomic, copy) void (^onPick)(NSInteger component, NSInteger row);
 @property (nonatomic, assign) CGFloat cardWidth;
@@ -38,6 +44,18 @@ static ALSValuePicker *gPicker = nil;
               components:(NSArray<NSArray<NSString *> *> *)components
              currentRows:(NSArray<NSNumber *> *)currentRows
                   onPick:(void (^)(NSInteger, NSInteger))onPick {
+    [self presentWithTitle:title
+                components:components
+               currentRows:currentRows
+         loopingComponents:[NSIndexSet indexSet]
+                    onPick:onPick];
+}
+
++ (void)presentWithTitle:(NSString *)title
+              components:(NSArray<NSArray<NSString *> *> *)components
+             currentRows:(NSArray<NSNumber *> *)currentRows
+       loopingComponents:(NSIndexSet *)loopingComponents
+                  onPick:(void (^)(NSInteger, NSInteger))onPick {
     if (!components.count) {
         return;
     }
@@ -67,6 +85,7 @@ static ALSValuePicker *gPicker = nil;
     ALSValuePicker *p = [[ALSValuePicker alloc] init];
     p.headerTitle = title.length ? title : @"选择";
     p.components = components;
+    p.loopingComponents = loopingComponents ?: [NSIndexSet indexSet];
     p.onPick = onPick;
     p.currentRows = [NSMutableArray arrayWithCapacity:components.count];
     for (NSUInteger i = 0; i < components.count; i++) {
@@ -113,34 +132,30 @@ static ALSValuePicker *gPicker = nil;
     card.layer.masksToBounds = YES;
     self.card = card;
 
-    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, cardWidth - 120, 48)];
+    // 无「完成」按钮：滑动即生效，点弹窗外空白处关闭；标题居中。
+    UILabel *header = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, cardWidth, 48)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     header.text = self.headerTitle;
+    header.textAlignment = NSTextAlignmentCenter;
     header.font = [UIFont boldSystemFontOfSize:17];
     header.textColor = [UIColor labelColor];
     [card addSubview:header];
-
-    UIButton *done = [UIButton buttonWithType:UIButtonTypeSystem];
-    done.frame = CGRectMake(cardWidth - 96, 0, 76, 48);
-    done.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
-    [done setTitle:@"完成" forState:UIControlStateNormal];
-    done.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-    [done addTarget:self action:@selector(dismissSelf) forControlEvents:UIControlEventTouchUpInside];
-    [card addSubview:done];
 
     UIView *hairline = [[UIView alloc] initWithFrame:CGRectMake(0, 48, cardWidth, 0.5)];
     hairline.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     hairline.backgroundColor = [UIColor separatorColor];
     [card addSubview:hairline];
 
-    // 滚轮区 216 高：多列并排（如小时 0-23 时 / 分钟 00-59 分 / 自动锁定），
-    // 同一菜单里同时滑动调整，均可上下滑到首尾。
+    // 滚轮区 216 高：多列并排（如小时 0-23 点 / 分钟 00-59 分 / 自动锁定），
+    // 同一菜单里同时滑动调整；循环列首尾相接，一直上下滑。
     UIPickerView *picker = [[UIPickerView alloc] initWithFrame:CGRectMake(0, 48, cardWidth, 216)];
     picker.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     picker.dataSource = self;
     picker.delegate = self;
     for (NSUInteger i = 0; i < self.components.count; i++) {
-        [picker selectRow:self.currentRows[i].integerValue inComponent:(NSInteger)i animated:NO];
+        [picker selectRow:[self displayRowForActualRow:self.currentRows[i].integerValue
+                                           inComponent:(NSInteger)i]
+              inComponent:(NSInteger)i animated:NO];
     }
     [card addSubview:picker];
     self.picker = picker;
@@ -188,6 +203,31 @@ static ALSValuePicker *gPicker = nil;
     }
 }
 
+#pragma mark - 循环列换算
+
+- (BOOL)isLoopingComponent:(NSInteger)component {
+    return component >= 0 && [self.loopingComponents containsIndex:(NSUInteger)component];
+}
+
+/// 真实下标 -> 滚轮显示行（循环列停在正中间一轮）。
+- (NSInteger)displayRowForActualRow:(NSInteger)row inComponent:(NSInteger)component {
+    if (![self isLoopingComponent:component]) {
+        return row;
+    }
+    NSInteger count = (NSInteger)self.components[component].count;
+    return count * (kALSLoopRepeat / 2) + row;
+}
+
+/// 滚轮显示行 -> 真实下标。
+- (NSInteger)actualRowForDisplayRow:(NSInteger)row inComponent:(NSInteger)component {
+    NSInteger count = (NSInteger)self.components[component].count;
+    if (count <= 0) {
+        return 0;
+    }
+    NSInteger actual = row % count;
+    return actual < 0 ? actual + count : actual;
+}
+
 #pragma mark - UIPickerViewDataSource / Delegate
 
 - (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)pickerView {
@@ -198,7 +238,8 @@ static ALSValuePicker *gPicker = nil;
     if (component < 0 || component >= (NSInteger)self.components.count) {
         return 0;
     }
-    return (NSInteger)self.components[component].count;
+    NSInteger count = (NSInteger)self.components[component].count;
+    return [self isLoopingComponent:component] ? count * kALSLoopRepeat : count;
 }
 
 - (CGFloat)pickerView:(UIPickerView *)pickerView widthForComponent:(NSInteger)component {
@@ -222,10 +263,10 @@ static ALSValuePicker *gPicker = nil;
         return @"";
     }
     NSArray<NSString *> *titles = self.components[component];
-    if (row < 0 || row >= (NSInteger)titles.count) {
+    if (!titles.count) {
         return @"";
     }
-    return titles[row];
+    return titles[[self actualRowForDisplayRow:row inComponent:component]];
 }
 
 - (NSAttributedString *)pickerView:(UIPickerView *)pickerView attributedTitleForRow:(NSInteger)row forComponent:(NSInteger)component {
@@ -239,9 +280,19 @@ static ALSValuePicker *gPicker = nil;
     if (component < 0 || component >= (NSInteger)self.components.count) {
         return;
     }
-    self.currentRows[component] = @(row);
+    NSInteger actual = [self actualRowForDisplayRow:row inComponent:component];
+    self.currentRows[component] = @(actual);
+    if ([self isLoopingComponent:component]) {
+        // 滑到接近重复区两端时，无动画跳回中间轮的等价行（标题与邻行
+        // 完全相同，用户无感知），保证能一直循环滑下去。
+        NSInteger count = (NSInteger)self.components[component].count;
+        if (row < count * 2 || row >= count * (kALSLoopRepeat - 2)) {
+            [pickerView selectRow:[self displayRowForActualRow:actual inComponent:component]
+                      inComponent:component animated:NO];
+        }
+    }
     if (self.onPick) {
-        self.onPick(component, row);
+        self.onPick(component, actual);
     }
 }
 
