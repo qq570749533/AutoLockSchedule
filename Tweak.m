@@ -27,9 +27,15 @@ static id Pref(NSString *key) {
 static BOOL PrefBool(NSString *key, BOOL def) { id v = Pref(key); return v ? [v boolValue] : def; }
 static long long PrefInt(NSString *key, long long def) { id v = Pref(key); return v ? [v longLongValue] : def; }
 
-static void SetDontLockEver(BOOL on) {
-    CFPreferencesSetValue(CFSTR("SBDontLockEver"),
-        on ? kCFBooleanTrue : NULL,
+// 只清不写：旧版写 YES 兜底会持久化残留，禁用/卸载/安全模式/非越狱
+// 都阻止锁屏（电源键/辅助触控/自动全失效）。「永不」只走 MC。
+static void ClearDontLockEver(void) {
+    CFPropertyListRef cur = CFPreferencesCopyValue(CFSTR("SBDontLockEver"),
+        CFSTR("com.apple.springboard"),
+        kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!cur) return;
+    CFRelease(cur);
+    CFPreferencesSetValue(CFSTR("SBDontLockEver"), NULL,
         CFSTR("com.apple.springboard"),
         kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("com.apple.springboard"),
@@ -77,11 +83,7 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
         gApplying = NO;
         long long eff = EffectiveSeconds(gConn, gSetting);
         BOOL ok = (eff == seconds);
-        if (!ok && seconds == kNever) {
-            SetDontLockEver(YES);
-            ok = YES;
-            NSLog(@"[AutoLockSchedule] Never MC failed (eff=%lld timeout=%d), SBDontLockEver fallback", eff, timedOut);
-        }
+        ClearDontLockEver();
         gConn = nil; gSetting = nil;
         if (ok) {
             gLastApplied = seconds;
@@ -111,17 +113,12 @@ static void Apply(long long seconds) {
     NSString *setting = nil;
     id conn = MCConnection(&setting);
     SEL sel = NSSelectorFromString(@"setValue:forSetting:passcode:completion:");
+    ClearDontLockEver();
     if (!conn || !setting || ![conn respondsToSelector:sel]) {
         NSLog(@"[AutoLockSchedule] MC API unavailable conn=%@ setting=%@", conn, setting);
-        if (seconds == kNever) {
-            SetDontLockEver(YES);
-            gLastApplied = seconds;
-        } else {
-            gLastApplied = -2;
-        }
+        gLastApplied = -2;
         return;
     }
-    if (seconds != kNever) SetDontLockEver(NO);
 
     gApplying = YES;
     long long generation = ++gGeneration;
@@ -173,6 +170,7 @@ static long long CurrentTarget(void) {
 }
 
 static void Check(void) {
+    ClearDontLockEver();
     long long target = CurrentTarget();
     if (target < 0) { gLastApplied = -2; return; }
     Apply(target);
@@ -193,6 +191,7 @@ static void PrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, cons
 
 __attribute__((constructor)) static void Init(void) {
     @autoreleasepool {
+        ClearDontLockEver();
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, PrefsChanged,
             CFSTR("com.autolockschedule/prefsChanged"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
         dispatch_async(dispatch_get_main_queue(), ^{

@@ -5,7 +5,7 @@
 ## 基本信息
 
 - 包名：`com.autolockschedule`
-- 当前版本：`1.0.23`
+- 当前版本：`1.0.24`
 - 架构：`iphoneos-arm64e`
 - 依赖：`mobilesubstrate, preferenceloader, firmware (>= 15.0)`
 - 构建：GitHub Actions，Intel 免 brew（macos-15-intel）
