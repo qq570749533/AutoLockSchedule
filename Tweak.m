@@ -14,6 +14,8 @@ static long long gLastApplied = -2;
 static BOOL gApplying = NO;
 static long long gGeneration = 0;
 static int gFailCount = 0;
+static long long gAttemptTarget = -2;
+static NSTimeInterval gNextRetryAt = 0;
 static id gConn = nil;
 static NSString *gSetting = nil;
 
@@ -30,6 +32,12 @@ static long long PrefInt(NSString *key, long long def) { id v = Pref(key); retur
 // 只清不写：旧版写 YES 兜底会持久化残留，禁用/卸载/安全模式/非越狱
 // 都阻止锁屏（电源键/辅助触控/自动全失效）。「永不」只走 MC。
 static void ClearDontLockEver(void) {
+    // 本版不再写该键，每进程清一次足够。1.0.24 在每 5 秒 Check/Apply/
+    // FinishApply 都删键并 Synchronize com.apple.springboard 域，反复触发
+    // SpringBoard 偏好变更与通知中心列表刷新，顶部多出空白补充卡。
+    static BOOL cleared = NO;
+    if (cleared) return;
+    cleared = YES;
     CFPropertyListRef cur = CFPreferencesCopyValue(CFSTR("SBDontLockEver"),
         CFSTR("com.apple.springboard"),
         kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -88,9 +96,16 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
         if (ok) {
             gLastApplied = seconds;
             gFailCount = 0;
+            gNextRetryAt = 0;
         } else {
             gLastApplied = -2;
             gFailCount++;
+            // 1.0.24 删 SBDontLockEver 兜底后，MC「永不」回读不等时
+            // gLastApplied 恒 -2，5 秒 Check 无限重写 MC，profile 变更
+            // 通知反复刷新通知中心（空白卡）。同目标失败 3 次后退避
+            // 5 分钟；目标变化或改设置时立即重试，不回退清残留修复。
+            if (gFailCount >= 3)
+                gNextRetryAt = [NSDate timeIntervalSinceReferenceDate] + 300;
             NSLog(@"[AutoLockSchedule] apply %lld failed (eff=%lld timeout=%d) retry %d",
                   seconds, eff, timedOut, gFailCount);
             if (gFailCount <= 3) {
@@ -110,6 +125,15 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
 
 static void Apply(long long seconds) {
     if (seconds == gLastApplied || gApplying) return;
+    if (seconds != gAttemptTarget) {
+        gAttemptTarget = seconds;
+        gFailCount = 0;
+        gNextRetryAt = 0;
+    } else if (gFailCount >= 3) {
+        if ([NSDate timeIntervalSinceReferenceDate] < gNextRetryAt) return;
+        gFailCount = 0;
+        gNextRetryAt = 0;
+    }
     NSString *setting = nil;
     id conn = MCConnection(&setting);
     SEL sel = NSSelectorFromString(@"setValue:forSetting:passcode:completion:");
@@ -185,6 +209,8 @@ static void PrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, cons
         if (my != seq) return;
         gLastApplied = -2;
         gFailCount = 0;
+        gAttemptTarget = -2;
+        gNextRetryAt = 0;
         Check();
     });
 }
