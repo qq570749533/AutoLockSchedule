@@ -119,11 +119,20 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     CGFloat dotWidth = 20.0;
     CGFloat timeWidth = cachedTimeWidth;
     CGFloat x = CGRectGetMaxX(bounds);
-    _alsTimeoutLabel.frame = CGRectMake(x - timeoutWidth, 0, timeoutWidth, bounds.size.height);
+    CGRect timeoutFrame = CGRectMake(x - timeoutWidth, 0, timeoutWidth, bounds.size.height);
+    if (!CGRectEqualToRect(_alsTimeoutLabel.frame, timeoutFrame)) {
+        _alsTimeoutLabel.frame = timeoutFrame;
+    }
     x -= timeoutWidth;
-    _alsDotLabel.frame = CGRectMake(x - dotWidth, 0, dotWidth, bounds.size.height);
+    CGRect dotFrame = CGRectMake(x - dotWidth, 0, dotWidth, bounds.size.height);
+    if (!CGRectEqualToRect(_alsDotLabel.frame, dotFrame)) {
+        _alsDotLabel.frame = dotFrame;
+    }
     x -= dotWidth;
-    _alsTimeLabel.frame = CGRectMake(x - timeWidth, 0, timeWidth, bounds.size.height);
+    CGRect timeFrame = CGRectMake(x - timeWidth, 0, timeWidth, bounds.size.height);
+    if (!CGRectEqualToRect(_alsTimeLabel.frame, timeFrame)) {
+        _alsTimeLabel.frame = timeFrame;
+    }
 }
 
 @end
@@ -197,6 +206,20 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     return values;
 }
 
+// 超时值到滚轮行号：switch 代替 indexOfObject:@(timeout) 的 NSNumber 分配与线性查找；
+// 无效值落到最后一行「永不」，与原 indexOfObject 未命中时的兜底一致。
+- (NSUInteger)als_timeoutRowForValue:(long long)timeout {
+    switch (timeout) {
+        case 30: return 0;
+        case 60: return 1;
+        case 120: return 2;
+        case 180: return 3;
+        case 240: return 4;
+        case 300: return 5;
+        default: return 6;
+    }
+}
+
 - (BOOL)als_isNightPrefix:(NSString *)prefix {
     return [prefix isEqualToString:@"night"];
 }
@@ -214,8 +237,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     BOOL night = [self als_isNightPrefix:prefix];
     long long timeout = [self als_intForKey:[prefix stringByAppendingString:@"Timeout"]
                                     default:(night ? 300 : 2147483647)];
-    NSUInteger idx = [[self als_timeoutValues] indexOfObject:@(timeout)];
-    return (idx != NSNotFound) ? [self als_timeoutTitles][idx] : @"永不";
+    return [self als_timeoutTitles][[self als_timeoutRowForValue:timeout]];
 }
 
 /// 把一行的整串值与分段值（时间 / 自动锁定）一起写入 specifier，供 cell 固定列宽排版。
@@ -288,10 +310,7 @@ static NSString *const kALSDomain = @"com.autolockschedule";
     long long minute = [self als_intForKey:[prefix stringByAppendingString:@"Minute"] default:0];
     long long timeout = [self als_intForKey:[prefix stringByAppendingString:@"Timeout"]
                                     default:(night ? 300 : 2147483647)];
-    NSUInteger timeoutRow = [timeoutValues indexOfObject:@(timeout)];
-    if (timeoutRow == NSNotFound) {
-        timeoutRow = timeoutTitles.count - 1;
-    }
+    NSUInteger timeoutRow = [self als_timeoutRowForValue:timeout];
 
     __weak typeof(self) weakSelf = self;
     [ALSValuePicker presentWithTitle:@"开始时间 / 自动锁定"

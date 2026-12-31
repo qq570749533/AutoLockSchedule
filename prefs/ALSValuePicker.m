@@ -27,8 +27,9 @@ static const NSInteger kALSLoopRepeat = 8;
 @property (nonatomic, strong) UIView *card;
 @property (nonatomic, strong) NSMutableArray<UIScrollView *> *columns;
 @property (nonatomic, strong) NSMutableArray<NSArray<UILabel *> *> *columnLabels;
-@property (nonatomic, strong) NSMutableArray<NSNumber *> *lastStyledCenters;
-@property (nonatomic, strong) NSMutableArray<NSNumber *> *lastTickRows;
+// 滑动热路径每帧读写中心行，用 C 数组避免 NSNumber 分配/拆箱。
+@property (nonatomic, assign) NSInteger *lastStyledCenters;
+@property (nonatomic, assign) NSInteger *lastTickRows;
 @property (nonatomic, strong) UISelectionFeedbackGenerator *feedback;
 @property (nonatomic, assign) BOOL tickArmed;
 @property (nonatomic, assign) BOOL tickSuppressed;
@@ -169,8 +170,12 @@ static const NSInteger kALSLoopRepeat = 8;
     // 文字在最上层。选中行黑粗，非选中浅灰半透明、越远越淡并纵向压扁渐隐。
     self.columns = [NSMutableArray array];
     self.columnLabels = [NSMutableArray array];
-    self.lastStyledCenters = [NSMutableArray array];
-    self.lastTickRows = [NSMutableArray array];
+    self.lastStyledCenters = calloc(self.components.count, sizeof(NSInteger));
+    self.lastTickRows = calloc(self.components.count, sizeof(NSInteger));
+    for (NSUInteger i = 0; i < self.components.count; i++) {
+        self.lastStyledCenters[i] = NSIntegerMin / 2;
+        self.lastTickRows[i] = NSIntegerMin / 2;
+    }
     CGFloat ratios3[3] = {0.28, 0.28, 0.44};
     CGFloat x = 8.0;
     CGFloat available = cardWidth - 16.0;
@@ -217,8 +222,6 @@ static const NSInteger kALSLoopRepeat = 8;
             [labels addObject:label];
         }
         [self.columnLabels addObject:labels];
-        [self.lastStyledCenters addObject:@(NSIntegerMin / 2)];
-        [self.lastTickRows addObject:@(NSIntegerMin / 2)];
         NSInteger display = [self displayRowForActualRow:self.currentRows[i].integerValue
                                              inComponent:(NSInteger)i];
         col.contentOffset = CGPointMake(0, display * kALSRowHeight);
@@ -259,7 +262,7 @@ static const NSInteger kALSLoopRepeat = 8;
     // 恢复原生 UIPickerView 的滑动 tick 声 + 震动（自绘滚轮时丢了）：
     // 记录各列当前行，之后中心行每变一格响一声、震一下。
     for (UIScrollView *col in self.columns) {
-        self.lastTickRows[col.tag] = @(llround(col.contentOffset.y / kALSRowHeight));
+        self.lastTickRows[col.tag] = (NSInteger)llround(col.contentOffset.y / kALSRowHeight);
     }
     self.feedback = [[UISelectionFeedbackGenerator alloc] init];
     [self.feedback prepare];
@@ -281,6 +284,11 @@ static const NSInteger kALSLoopRepeat = 8;
                              [strongSelf als_refreshAllStyles];
                          }
                      }];
+}
+
+- (void)dealloc {
+    free(_lastStyledCenters);
+    free(_lastTickRows);
 }
 
 - (void)dismissSelf {
@@ -308,9 +316,9 @@ static const NSInteger kALSLoopRepeat = 8;
 - (void)als_refreshAllStyles {
     for (UIScrollView *col in self.columns) {
         NSInteger component = col.tag;
-        if (component >= 0 && component < (NSInteger)self.lastStyledCenters.count) {
-            NSInteger c = (NSInteger)llround(col.contentOffset.y / kALSRowHeight);
-            self.lastStyledCenters[component] = @(c);
+        if (component >= 0 && component < (NSInteger)self.components.count) {
+            self.lastStyledCenters[component] =
+                (NSInteger)llround(col.contentOffset.y / kALSRowHeight);
         }
         // 首次显示必须强制重绘：主题可能已把 label 的 layer.contents
         // 清掉（文字位图没了），而颜色/alpha/字体与上次相同，UILabel
@@ -335,7 +343,7 @@ static const NSInteger kALSLoopRepeat = 8;
     NSArray<UILabel *> *labels = self.columnLabels[component];
     CGFloat center = col.contentOffset.y / kALSRowHeight;
     NSInteger c = (NSInteger)llround(center);
-    NSInteger prev = self.lastStyledCenters[component].integerValue;
+    NSInteger prev = self.lastStyledCenters[component];
     NSInteger lo = MAX(0, MIN(prev, c) - 6);
     NSInteger hi = MIN((NSInteger)labels.count - 1, MAX(prev, c) + 6);
     if (col.layer.contents) {
@@ -366,9 +374,13 @@ static const NSInteger kALSLoopRepeat = 8;
         // 选中（d=0）纯黑；离开中心迅速变浅灰，之后只靠 alpha 继续渐隐。
         // d>=1 时颜色恒为浅灰，复用缓存色，滑动热路径少分配 UIColor；
         // 字体只在粗/细切换时赋值，避免每帧触发 label 重新排版。
-        label.textColor = (d >= 1.0) ? grayColor
-                                     : [UIColor colorWithWhite:0.45 * d alpha:1];
-        label.alpha = MAX(0.12, exp(-0.65 * d));
+        if (d >= 1.0) {
+            if (label.textColor != grayColor) label.textColor = grayColor;
+        } else {
+            label.textColor = [UIColor colorWithWhite:0.45 * d alpha:1];
+        }
+        CGFloat alpha = MAX(0.12, exp(-0.65 * d));
+        if (label.alpha != alpha) label.alpha = alpha;
         UIFont *font = (d < 0.5) ? boldFont : normalFont;
         if (label.font != font) {
             label.font = font;
@@ -376,9 +388,12 @@ static const NSInteger kALSLoopRepeat = 8;
         // 越远纵向压得越扁（图二的滚轮透视感），选中行略放大。
         CGFloat sy = MAX(0.3, 1.0 - 0.07 * d - 0.06 * d * d);
         CGFloat sx = 1.0 + 0.1 * MAX(0.0, 1.0 - d);
-        label.transform = CGAffineTransformMakeScale(sx, sy);
+        CGAffineTransform transform = CGAffineTransformMakeScale(sx, sy);
+        if (!CGAffineTransformEqualToTransform(label.transform, transform)) {
+            label.transform = transform;
+        }
     }
-    self.lastStyledCenters[component] = @(c);
+    self.lastStyledCenters[component] = c;
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
@@ -387,12 +402,12 @@ static const NSInteger kALSLoopRepeat = 8;
         return;
     }
     NSInteger component = scrollView.tag;
-    if (component < 0 || component >= (NSInteger)self.lastTickRows.count) {
+    if (component < 0 || component >= (NSInteger)self.components.count) {
         return;
     }
     NSInteger row = (NSInteger)llround(scrollView.contentOffset.y / kALSRowHeight);
-    if (row != self.lastTickRows[component].integerValue) {
-        self.lastTickRows[component] = @(row);
+    if (row != self.lastTickRows[component]) {
+        self.lastTickRows[component] = row;
         // 1157 = wheels_of_time.caf，原生滚轮每格的 tick 声。
         AudioServicesPlaySystemSound(1157);
         [self.feedback selectionChanged];
@@ -433,8 +448,8 @@ static const NSInteger kALSLoopRepeat = 8;
             self.tickSuppressed = YES;
             col.contentOffset = CGPointMake(0, mid * kALSRowHeight);
             self.tickSuppressed = NO;
-            if (component < (NSInteger)self.lastTickRows.count) {
-                self.lastTickRows[component] = @(mid);
+            if (component < (NSInteger)self.components.count) {
+                self.lastTickRows[component] = mid;
             }
         }
     }

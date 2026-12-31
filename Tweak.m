@@ -91,7 +91,6 @@ static void FinishApply(long long seconds, long long generation, BOOL timedOut) 
         gApplying = NO;
         long long eff = EffectiveSeconds(gConn, gSetting);
         BOOL ok = (eff == seconds);
-        ClearDontLockEver();
         gConn = nil; gSetting = nil;
         if (ok) {
             gLastApplied = seconds;
@@ -136,8 +135,7 @@ static void Apply(long long seconds) {
     }
     NSString *setting = nil;
     id conn = MCConnection(&setting);
-    SEL sel = NSSelectorFromString(@"setValue:forSetting:passcode:completion:");
-    ClearDontLockEver();
+    SEL sel = @selector(setValue:forSetting:passcode:completion:);
     if (!conn || !setting || ![conn respondsToSelector:sel]) {
         NSLog(@"[AutoLockSchedule] MC API unavailable conn=%@ setting=%@", conn, setting);
         gLastApplied = -2;
@@ -185,8 +183,9 @@ static long long CurrentTarget(void) {
     long long nightStart = Clamp(PrefInt(@"nightHour", 23), 0, 23) * 60 + Clamp(PrefInt(@"nightMinute", 0), 0, 59);
     static NSCalendar *cal = nil;
     if (!cal) cal = [NSCalendar currentCalendar];
-    NSDateComponents *c = [cal components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
-    long long now = c.hour * 60 + c.minute;
+    NSInteger hour = 0, minute = 0;
+    [cal getHour:&hour minute:&minute second:NULL nanosecond:NULL fromDate:[NSDate date]];
+    long long now = hour * 60 + minute;
     BOOL isDay;
     if (dayStart <= nightStart) isDay = (now >= dayStart && now < nightStart);
     else isDay = (now >= dayStart || now < nightStart);
@@ -194,7 +193,6 @@ static long long CurrentTarget(void) {
 }
 
 static void Check(void) {
-    ClearDontLockEver();
     long long target = CurrentTarget();
     if (target < 0) { gLastApplied = -2; return; }
     Apply(target);
